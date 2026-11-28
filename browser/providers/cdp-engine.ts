@@ -7,6 +7,7 @@ import { guardClick, guardDownload, guardSubmit, guardType, guardTypedText, guar
 import { decideRobots, parseRobots, robotsFetchStatusAllowed, type RobotsRule } from "../core/robots.ts";
 import { MAX_PAGES_PER_PREFIX, MIN_SITE_DELAY_MS, validateUrl } from "../core/policy.ts";
 import type { BrowserEngine, BrowserResult, EvidencePacket, OpenOptions, ReadOptions, ClickOptions, TypeOptions, SubmitOptions, ScreenshotOptions, DownloadOptions, DiscoveryLayer } from "../core/types.ts";
+import { checkResolvedDestination } from "../core/egress.ts";
 
 const SOURCE_CLASSIFIER_PATH = "../../deploy/cloudflare-ts/src/sources.ts";
 const SOURCE_SAFETY_PATH = "../../deploy/cloudflare-ts/src/source.ts";
@@ -30,7 +31,10 @@ async function checkUrl(raw: string): Promise<{ok:true;url:URL}|{ok:false;reason
   const shared = await import(SOURCE_SAFETY_PATH);
   const result = shared.checkUrl(raw);
   if ("error" in result) return { ok:false, reason:result.error };
-  return { ok:true, url:new URL(result.url) };
+  const url = new URL(result.url);
+  const dnsVerdict = await checkResolvedDestination(url.toString());
+  if (dnsVerdict) return { ok:false, reason:dnsVerdict };
+  return { ok:true, url };
 }
 async function safeFetch(raw: string): Promise<Response> {
   let current = raw;
