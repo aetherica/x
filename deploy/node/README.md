@@ -208,3 +208,31 @@ cannot open SOCKS connections and reports them `NOT_CONNECTED`. On this runtime:
 leak here) and reaches `.onion` hosts only; clearnet sources never go through Tor. A Tor2web
 gateway URL is checked as the onion itself. Only text and HTML bodies are downloaded over Tor, and
 as for every source check the host receives metadata and a SHA-256, never the page body.
+
+
+## Optional hosted Browser MCP resource
+
+The Node runtime can mount Browser MCP as a **second OAuth-protected resource** under the existing
+Aetherica authorization server. It reuses the existing identity, account registry, sign-in and
+consent flow, while keeping its resource URI, token audience and scope distinct:
+
+- RIGOR-X: `<PUBLIC_ORIGIN>/mcp` (legacy default resource).
+- Browser MCP: `<PUBLIC_ORIGIN>/browser-mcp`, requiring `browser:access`.
+
+Set `AETHERICA_BROWSER_MCP_ENABLED=true` to opt in. It defaults to **false**, so existing
+deployments do not load the hosted Browser service or expose its resource. The authorization server
+keeps `/mcp` as the default and legacy-grant resource, preserving older clients that omit the RFC 8707
+`resource` parameter. Tokens are validated for the exact resource audience; a RIGOR-X token is not
+accepted by Browser MCP, and a Browser MCP token is not accepted by RIGOR-X.
+
+Provider credentials are read only from the dedicated provider environment variables listed in
+`.env.example` and are not copied into RIGOR-X application configuration or logs. Service startup
+does not call a provider or create a browser session; a provider session starts only after an
+authenticated MCP tool call requests one.
+
+**Release restriction:** the current Browser session store is single-process SQLite and does not
+yet implement provider-session reconciliation, browser-time budgets, orphan cleanup or crash
+recovery. Keep this feature disabled until Gate 4 is implemented and reviewed. If enabled for
+isolated engineering validation, run one Node process/replica with persistent storage. Provider-side
+egress restrictions and host firewall controls remain mandatory before live navigation. No staging
+or production deployment is implied by this feature-branch change.
