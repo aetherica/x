@@ -6,6 +6,20 @@ import { join, resolve } from "node:path";
 import { policyFromEnv } from "../cloudflare-ts/src/resilience.ts";
 import { DatabaseConfigError, parseDatabaseSettings, type DatabaseSettings } from "./pg-config.ts";
 
+export interface BrowserMcpEnvironment {
+	STEEL_API_KEY?: string;
+	STEEL_PROJECT_ID?: string;
+	HYPERBROWSER_API_KEY?: string;
+	BROWSERBASE_API_KEY?: string;
+	BROWSERBASE_PROJECT_ID?: string;
+	AETHERICA_BROWSER_PROVIDER_ORDER?: string;
+	AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
+}
+export interface BrowserMcpSettings {
+	enabled: boolean;
+	env: BrowserMcpEnvironment;
+}
+
 export interface NodeConfig {
 	/** The public origin clients use (scheme://host[:port]); every request URL and OAuth URL is built on it. */
 	origin: string;
@@ -23,6 +37,8 @@ export interface NodeConfig {
 	storage: StorageSettings;
 	/** DL04 dark-web layer: Tor SOCKS5h egress (socks5h://127.0.0.1:9050), or null when not configured. */
 	torSocksUrl: string | null;
+	/** Hosted Browser MCP is opt-in and disabled on existing deployments. */
+	browserMcp: BrowserMcpSettings;
 	warnings: string[];
 }
 
@@ -101,7 +117,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	const torSocksUrl = env.TOR_SOCKS_URL?.trim() || null;
 	if (torSocksUrl && !/^socks5h?:\/\/[^/]+$/i.test(torSocksUrl.replace(/\/$/, ""))) throw new ConfigError("TOR_SOCKS_URL must be socks5h://host:port");
 	if (!torSocksUrl) warnings.push("TOR_SOCKS_URL is not set: onion sources (dark-web layer DL04) are reported NOT_CONNECTED");
-	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, warnings };
+
+	const browserFlag = (env.AETHERICA_BROWSER_MCP_ENABLED ?? "false").trim().toLowerCase();
+	if (!["true", "false", "1", "0"].includes(browserFlag)) throw new ConfigError("AETHERICA_BROWSER_MCP_ENABLED must be true, false, 1 or 0");
+	const browserMcp: BrowserMcpSettings = {
+		enabled: browserFlag === "true" || browserFlag === "1",
+		env: {
+			...(env.STEEL_API_KEY ? { STEEL_API_KEY: env.STEEL_API_KEY } : {}),
+			...(env.STEEL_PROJECT_ID ? { STEEL_PROJECT_ID: env.STEEL_PROJECT_ID } : {}),
+			...(env.HYPERBROWSER_API_KEY ? { HYPERBROWSER_API_KEY: env.HYPERBROWSER_API_KEY } : {}),
+			...(env.BROWSERBASE_API_KEY ? { BROWSERBASE_API_KEY: env.BROWSERBASE_API_KEY } : {}),
+			...(env.BROWSERBASE_PROJECT_ID ? { BROWSERBASE_PROJECT_ID: env.BROWSERBASE_PROJECT_ID } : {}),
+			...(env.AETHERICA_BROWSER_PROVIDER_ORDER ? { AETHERICA_BROWSER_PROVIDER_ORDER: env.AETHERICA_BROWSER_PROVIDER_ORDER } : {}),
+			...(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER ? { AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER } : {}),
+		},
+	};
+	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, warnings };
 }
 
 function storageSettings(env: NodeJS.ProcessEnv, production: boolean, warnings: string[]): StorageSettings {
