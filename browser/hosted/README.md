@@ -36,9 +36,9 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 
 ## Remaining gates before a usable hosted service
 
-1. Implement a distinct Browser MCP OAuth issuer/resource/audience and concrete token verifier; reject RIGOR-X tokens.
-2. Mount the service factory and transport into the Node HTTP runtime, deriving owner identity only from verified Browser MCP token claims.
-3. Mount the hosted service factory into a single-process Node service or implement a shared transactional store for multi-replica use. Add durable provider-session expiry/reconciliation and atomic time-budget accounting.
+1. **Implemented in this feature branch:** reuse the existing Aetherica authorization server and account/consent flow as a multi-resource issuer. RIGOR-X remains `/mcp`; Browser MCP is `/browser-mcp`, with an exact distinct audience and mandatory `browser:access` scope. The existing `/mcp` audience remains the default and legacy-grant target for old clients.
+2. **Implemented behind an explicit default-off flag:** Node mounts the service factory and transport only when `AETHERICA_BROWSER_MCP_ENABLED=true`. The Browser resource server validates its own audience and scope, then supplies the owner identity from verified token claims; request bodies cannot select an owner.
+3. **Still a release gate:** the service uses single-process SQLite. Multi-replica hosting needs shared transactional coordination. Provider-session expiry/reconciliation, atomic browser-time budgets, orphan cleanup and crash recovery are not implemented yet.
 4. Enforce network-level egress restrictions against DNS rebinding, IPv4/IPv6 special ranges, metadata endpoints, redirects and client-side navigation.
 5. Complete artifact privacy, size, retention and cleanup policy. Do not expose local filesystem paths or provider CDP URLs.
 6. Run minimal live provider smoke tests only after explicit approval of possible free-credit use or charge exposure.
@@ -54,4 +54,4 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 - A configured environment variable is not proof of provider authentication, account entitlement, remaining quota or available credits.
 - Browser-originated URL checks are defense-in-depth only; network egress controls remain mandatory.
 
-**Status:** Browser engine, provider adapters, owner-scoped runtime, MCP tool definitions and single-process durable SQLite session storage are implemented. The authenticated remote Browser MCP endpoint, runtime wiring, shared quota/time-budget layer, network egress controls, live provider validation, host acceptance and deployment are not complete.
+**Status:** Browser engine, provider adapters, owner-scoped runtime, MCP tool definitions, resource-scoped OAuth integration and a default-off Node runtime mount are implemented in this feature branch. Gate 4 lifecycle/accounting, provider-side and host network egress isolation, live provider validation, host acceptance and deployment are not complete.
