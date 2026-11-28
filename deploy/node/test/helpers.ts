@@ -60,7 +60,7 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 		authorizeEndpoint: "/authorize",
 		tokenEndpoint: "/token",
 		clientRegistrationEndpoint: "/register",
-		scopesSupported: ["browser:access", "offline_access"],
+		scopesSupported: ["browser:access", "browser:read", "browser:write", "browser:submit", "offline_access"],
 	});
 	const helpers = authorizationServer.getOAuthApi({ OAUTH_KV: running.kv } as never);
 	const authRequest = await helpers.parseAuthRequest(new Request(`${base}/authorize?${q}`));

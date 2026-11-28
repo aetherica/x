@@ -487,7 +487,7 @@ export interface ProviderDeps<Env extends AuthEnv = AuthEnv> {
 	extra?: ExtraRoutes;
 	fetcher?: typeof fetch;
 	/** Present only when the hosted Browser MCP runtime is explicitly enabled by the Node host. */
-	browserMcp?: (request: Request, env: Env, owner: string) => Promise<Response>;
+	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 }
 interface RoutedOAuthHandler<Env> {
 	fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response>;
@@ -532,8 +532,9 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 		authorizeEndpoint: "/authorize",
 		tokenEndpoint: "/token",
 		clientRegistrationEndpoint: "/register",
-		// offline_access was historically available; browser access is an additional resource scope.
-		...(deps.browserMcp ? { scopesSupported: ["browser:access", "offline_access"] } : {}),
+		// offline_access was historically available. Browser MCP has one admission scope plus an
+		// operation scope per class of browser action; every tool needs its operation scope.
+		...(deps.browserMcp ? { scopesSupported: ["browser:access", "browser:read", "browser:write", "browser:submit", "offline_access"] } : {}),
 		clientIdMetadataDocumentEnabled: true,
 	});
 
@@ -564,7 +565,7 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 				}
 				const owner = ctx.props?.owner;
 				if (typeof owner !== "string" || !owner) return Response.json({ error: "Authenticated owner context unavailable." }, { status: 500, headers: { "Cache-Control": "no-store" } });
-				return deps.browserMcp!(request, env, owner);
+				return deps.browserMcp!(request, env, owner, ctx.auth.scope);
 			},
 		},
 	}) : null;

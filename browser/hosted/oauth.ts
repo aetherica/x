@@ -100,7 +100,8 @@ export function createBrowserTokenVerifier(options: BrowserOAuthVerifierOptions)
       if (expectedAudience !== audience) return null;
       if (options.requiredScope && !(typeof claims.scope === "string" && claims.scope.split(/\s+/).includes(options.requiredScope))) return null;
       if (typeof claims.sub !== "string" || !claims.sub.trim()) return null;
-      return { ownerId: claims.sub, audience, expiresAt: claims.exp };
+      const scopes = typeof claims.scope === "string" ? claims.scope.split(/\s+/).filter(Boolean) : [];
+      return { ownerId: claims.sub, audience, expiresAt: claims.exp, scopes };
     } catch {
       // Deliberately generic: no token, claim, key or parsing material is returned to the caller.
       return null;

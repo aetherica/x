@@ -18,7 +18,7 @@ const valid={iss:issuer,aud:audience,sub:"owner-123",iat:now,exp:now+600,scope:"
 
 test("accepts a valid audience-bound access token and derives owner from sub",async()=>{
   const token=await jwt(valid);
-  assert.deepEqual(await verifier()(token,audience),{ownerId:"owner-123",audience,expiresAt:now+600});
+  assert.deepEqual(await verifier()(token,audience),{ownerId:"owner-123",audience,expiresAt:now+600,scopes:["browser"]});
 });
 test("rejects RIGOR-X audience even if browser audience is also present",async()=>{
   const token=await jwt({...valid,aud:[audience,"https://rigorx.example/mcp"]});

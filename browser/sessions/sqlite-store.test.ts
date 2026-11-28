@@ -7,7 +7,7 @@ import { SqliteBrowserSessionStore } from "./sqlite-store.ts";
 
 test("SQLite store persists owner-scoped sessions across reopen",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-browser-store-")),path=join(dir,"sessions.sqlite");
-  const record={handle:"00000000-0000-4000-8000-000000000001",ownerId:"owner-a",provider:"steel" as const,providerSessionId:"provider-session",createdAt:"2026-11-28T00:00:00.000Z"};
+  const record={handle:"00000000-0000-4000-8000-000000000001",ownerId:"owner-a",provider:"steel" as const,providerSessionId:"provider-session",createdAt:"2026-11-28T00:00:00.000Z",expiresAt:"2026-11-28T00:15:00.000Z"};
   try {
     const first=new SqliteBrowserSessionStore(path);
     assert.equal(await first.reserve("owner-a",1),true);

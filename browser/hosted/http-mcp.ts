@@ -1,5 +1,6 @@
-import type { BrowserToolRegistry } from "./tool-registry.ts";
+import { BrowserScopeError, type BrowserToolRegistry } from "./tool-registry.ts";
 import { BrowserProviderError } from "../providers/contract.ts";
+import { BrowserActionTimeoutError } from "../providers/runtime.ts";
 
 export interface BrowserTokenClaims {
   /** Stable opaque account subject from a verified access token. */
@@ -8,6 +9,8 @@ export interface BrowserTokenClaims {
   audience: string;
   /** Unix epoch seconds. */
   expiresAt: number;
+  /** Granted scopes; browser tools require browser:read, browser:write or browser:submit. */
+  scopes?: string[];
 }
 
 export type BrowserTokenVerifier = (token:string, expectedAudience:string) => Promise<BrowserTokenClaims|null>;
@@ -76,7 +79,7 @@ export class BrowserMcpHttpTransport {
     try { claims=await this.verifyToken(match[1]!,this.resourceUri); } catch { claims=null; }
     if(!claims || claims.audience!==this.resourceUri || !claims.ownerId || claims.ownerId.length>256 ||
       !Number.isFinite(claims.expiresAt) || claims.expiresAt<=Math.floor(Date.now()/1000)) return this.unauthorized();
-    return this.fetchAuthenticated(request, claims.ownerId);
+    return this.fetchAuthenticated(request, claims.ownerId, claims.scopes ?? []);
   }
 
   /**
@@ -84,7 +87,7 @@ export class BrowserMcpHttpTransport {
    * Never expose this method directly as an HTTP route; ownerId must come only from the
    * authenticated OAuth resource context, never from request data.
    */
-  async fetchAuthenticated(request:Request, ownerId:string):Promise<Response> {
+  async fetchAuthenticated(request:Request, ownerId:string, scopes:readonly string[] = []):Promise<Response> {
     if(typeof ownerId!=="string" || !ownerId || ownerId.length>256) return this.unauthorized();
     const url=new URL(request.url);
     // The outer OAuthResourceServer has already checked the canonical origin and resource audience.
@@ -125,17 +128,20 @@ export class BrowserMcpHttpTransport {
         case "tools/call": {
           if(typeof params.name!=="string") return rpcError(rpc.id??null,-32602,"tools/call requires a tool name.");
           const args=params.arguments&&typeof params.arguments==="object"&&!Array.isArray(params.arguments)?params.arguments as Record<string,unknown>:{};
-          result=toolResult(await this.registry.call({ownerId:ownerId},params.name,args));
+          result=toolResult(await this.registry.call({ownerId:ownerId,scopes:scopes},params.name,args));
           break;
         }
         default: return rpcError(rpc.id??null,-32601,"Method not found");
       }
       return json({jsonrpc:"2.0",id:rpc.id??null,result});
     } catch(error) {
+      if(error instanceof BrowserScopeError) return rpcError(rpc.id??null,-32003,`Permission denied: ${error.tool} requires the ${error.scope} scope.`);
       if(rpc.method==="tools/call") {
-        // Provider errors have deliberately sanitized messages. Do not echo arbitrary Playwright,
-        // filesystem or transport exceptions: they can contain local paths or capability URLs.
-        const message=error instanceof BrowserProviderError?error.message:"Browser action failed; inspect the session state and retry if appropriate.";
+        // Provider and timeout errors have deliberately sanitized messages. Do not echo arbitrary
+        // Playwright, filesystem or transport exceptions: they can contain local paths or capability URLs.
+        const message=error instanceof BrowserProviderError||error instanceof BrowserActionTimeoutError
+          ? error.message
+          : "Browser action failed; inspect the session state and retry if appropriate.";
         return json({jsonrpc:"2.0",id:rpc.id??null,result:{content:[{type:"text",text:message}],isError:true}});
       }
       return rpcError(rpc.id??null,-32603,"Internal error");

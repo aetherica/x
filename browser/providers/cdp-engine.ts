@@ -1,25 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { guardClick, guardDownload, guardSubmit, guardType, guardTypedText, guardUrl, challengeResult } from "../core/safety.ts";
 import { decideRobots, parseRobots, robotsFetchStatusAllowed, type RobotsRule } from "../core/robots.ts";
 import { MAX_PAGES_PER_PREFIX, MIN_SITE_DELAY_MS, validateUrl } from "../core/policy.ts";
 import type { BrowserEngine, BrowserResult, EvidencePacket, OpenOptions, ReadOptions, ClickOptions, TypeOptions, SubmitOptions, ScreenshotOptions, DownloadOptions, DiscoveryLayer } from "../core/types.ts";
-import { checkResolvedDestination } from "../core/egress.ts";
+import { checkResolvedDestination, createPinnedFetch } from "../core/egress.ts";
+import { artifactDir } from "../core/artifacts.ts";
+import { loadSharedSourceClassifier, loadSharedSourcePolicy } from "../core/shared-policy.ts";
 
-const SOURCE_CLASSIFIER_PATH = "../../deploy/cloudflare-ts/src/sources.ts";
-const SOURCE_SAFETY_PATH = "../../deploy/cloudflare-ts/src/source.ts";
-const OUTPUT_DIR = join(tmpdir(), "aetherica-browser");
 const MAX_REDIRECTS = 10;
+/** Browser-owned Node fetches resolve once, verify the address, then connect to that address. */
+const pinnedFetch = createPinnedFetch();
 
 async function classify(url: string): Promise<DiscoveryLayer> {
-  const shared = await import(SOURCE_CLASSIFIER_PATH);
+  const shared = await loadSharedSourceClassifier();
   return shared.webLayer(shared.canonicalRef(url)) as DiscoveryLayer;
 }
 async function injectionSignals(text: string, title: string): Promise<string[]> {
-  const shared = await import(SOURCE_SAFETY_PATH);
+  const shared = await loadSharedSourcePolicy();
   return shared.injectionSignals(text, title);
 }
 function prefixKey(url: URL): string {
@@ -28,7 +28,7 @@ function prefixKey(url: URL): string {
 async function checkUrl(raw: string): Promise<{ok:true;url:URL}|{ok:false;reason:string}> {
   const local = validateUrl(raw, { hosted: true });
   if (!local.ok) return local;
-  const shared = await import(SOURCE_SAFETY_PATH);
+  const shared = await loadSharedSourcePolicy();
   const result = shared.checkUrl(raw);
   if ("error" in result) return { ok:false, reason:result.error };
   const url = new URL(result.url);
@@ -41,7 +41,7 @@ async function safeFetch(raw: string): Promise<Response> {
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const checked = await checkUrl(current);
     if (!checked.ok) throw new Error("Blocked fetch destination: " + checked.reason);
-    const response = await fetch(checked.url, { redirect:"manual" });
+    const response = await pinnedFetch(checked.url, { redirect:"manual" });
     if (![301,302,303,307,308].includes(response.status)) return response;
     const location = response.headers.get("location");
     await response.body?.cancel().catch(()=>{});
@@ -230,8 +230,7 @@ export class CdpBrowserEngine implements BrowserEngine {
 
   async screenshot(options: ScreenshotOptions = {}): Promise<BrowserResult<{path:string}>> {
     const page = await this.activePage();
-    await mkdir(OUTPUT_DIR,{recursive:true});
-    const path = join(OUTPUT_DIR,"screenshot-" + randomUUID() + ".png");
+    const path = join(await artifactDir("screenshots"), "screenshot-" + randomUUID() + ".png");
     await page.screenshot({path,fullPage:options.full_page ?? false,animations:"disabled"});
     return {status:"OK",data:{path}};
   }
@@ -257,8 +256,7 @@ export class CdpBrowserEngine implements BrowserEngine {
       }
       const allowed = guardDownload(filename,contentType,size);
       if (allowed.status !== "OK") return {status:allowed.status,message:allowed.message};
-      await mkdir(join(OUTPUT_DIR,"downloads"),{recursive:true});
-      const path = join(OUTPUT_DIR,"downloads",filename);
+      const path = join(await artifactDir("downloads"), filename);
       await writeFile(path,Buffer.concat(chunks.map(chunk=>Buffer.from(chunk))));
       return {status:"OK",data:{path,size,content_type:contentType}};
     } catch (error) {

@@ -4,13 +4,14 @@ import type { BrowserEngine, BrowserResult } from "../core/types.ts";
 import type { BrowserProvider, BrowserProviderId, ProviderSession } from "./contract.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type BrowserSessionRecord, type BrowserSessionStore } from "../sessions/manager.ts";
-import { BrowserRuntime } from "./runtime.ts";
+import { BrowserActionTimeoutError, BrowserRuntime } from "./runtime.ts";
 
 class Store implements BrowserSessionStore {
   records=new Map<string,BrowserSessionRecord>();
   reservations=new Map<string,number>();
   async get(id:string){return this.records.get(id);}
   async listByOwner(owner:string){return [...this.records.values()].filter(r=>r.ownerId===owner);}
+  async listAll(){return [...this.records.values()];}
   async put(record:BrowserSessionRecord){this.records.set(record.handle,record);const n=(this.reservations.get(record.ownerId)??0)-1;if(n>0)this.reservations.set(record.ownerId,n);else this.reservations.delete(record.ownerId);}
   async delete(id:string){this.records.delete(id);}
   async reserve(owner:string,max:number){const n=this.reservations.get(owner)??0;if((await this.listByOwner(owner)).length+n>=max)return false;this.reservations.set(owner,n+1);return true;}
@@ -73,4 +74,29 @@ test("runtime serializes actions for one session",async()=>{
   const runtime=new BrowserRuntime(manager,()=>engine),session=await runtime.create("owner");
   await Promise.all([runtime.navigate("owner",session.sessionId,{url:"https://a.example"}),runtime.navigate("owner",session.sessionId,{url:"https://b.example"})]);
   assert.equal(maxActive,1);
+});
+
+test("an action that exceeds its time budget closes the engine and fails closed",async()=>{
+  const store=new Store(),manager=new BrowserSessionManager(new ProviderRouter([provider()]),store);
+  let closed=0,built=0;
+  const runtime=new BrowserRuntime(manager,()=>{
+    built++;
+    return {
+      name:"slow",
+      async open(){return new Promise<BrowserResult>(()=>{ /* never answers */ });},
+      async read(){return{status:"OK",data:{text:"",title:"",url:""}};},
+      async click(){return{status:"OK"};},async type(){return{status:"OK"};},async submit(){return{status:"OK"};},
+      async screenshot(){return{status:"OK",data:{path:"x"}};},async download(){return{status:"OK",data:{path:"x",size:0,content_type:"text/plain"}};},
+      async close(){closed++;}
+    };
+  },{actionTimeoutMs:1_000});
+  const session=await runtime.create("owner-a");
+  await assert.rejects(()=>runtime.navigate("owner-a",session.sessionId,{url:"https://example.com"}),(error:unknown)=>{
+    assert.ok(error instanceof BrowserActionTimeoutError);
+    assert.equal(error.timeoutMs,1_000);return true;
+  });
+  assert.equal(closed,1);
+  // The next action is not stuck behind the timed-out engine: it builds a fresh one.
+  assert.equal((await runtime.read("owner-a",session.sessionId)).status,"OK");
+  assert.equal(built,2);
 });

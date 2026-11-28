@@ -40,6 +40,18 @@ test("public pages, icons, version and health", async () => {
 	assert.equal(version.engine_protocol, "2.0.0");
 });
 
+test("Browser MCP is not mounted or advertised unless explicitly enabled", async () => {
+	const r = await fetch(`${base}/browser-mcp`, {
+		method: "POST",
+		headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+	});
+	assert.equal(r.status, 404);
+	assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource/browser-mcp`)).status, 404);
+	const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json() as Record<string, unknown>;
+	assert.equal(((meta.scopes_supported as string[] | undefined) ?? []).includes("browser:access"), false);
+});
+
 test("consent page from the real authorize endpoint", async () => {
 	const reg = await fetch(`${base}/register`, { method: "POST", headers: { "content-type": "application/json" },
 		body: JSON.stringify({ client_name: "Consent Probe", redirect_uris: ["https://client.example/cb"], token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }) });
@@ -139,7 +151,7 @@ test("shutdown: health reports draining, storage is closed and checkpointed", as
 
 
 test("Browser MCP is a separate OAuth resource with a dedicated scope and no cross-audience token reuse", async () => {
-	const browser = await startTestServer({ AETHERICA_BROWSER_MCP_ENABLED: "true" });
+	const browser = await startTestServer({ AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only" });
 	try {
 		const base = browser.url;
 		const unauth = await fetch(`${base}/browser-mcp`, {
@@ -180,6 +192,30 @@ test("Browser MCP is a separate OAuth resource with a dedicated scope and no cro
 		assert.equal(missingScope.status, 403);
 		assert.match(missingScope.headers.get("www-authenticate") ?? "", /insufficient_scope/);
 		assert.match(missingScope.headers.get("www-authenticate") ?? "", /browser:access/);
+
+		// The authorization server advertises the operation scopes of this resource.
+		const authMeta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json() as Record<string, unknown>;
+		for (const scope of ["browser:access", "browser:read", "browser:write", "browser:submit"]) {
+			assert.ok((authMeta.scopes_supported as string[]).includes(scope), `${scope} is advertised`);
+		}
+
+		// A valid browser:access token admits tools/list but no browser operation without its scope.
+		const call = (token: string, name: string, args: Record<string, unknown> = {}) => fetch(`${base}/browser-mcp`, {
+			method: "POST", headers: headers(token),
+			body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } }),
+		});
+		const denied = await call(browserToken, "aetherica_browser_read", { session_id: "00000000-0000-4000-8000-000000000000" });
+		const deniedBody = await denied.json() as { error?: { code?: number; message?: string } };
+		assert.equal(deniedBody.error?.code, -32003);
+		assert.match(deniedBody.error?.message ?? "", /browser:read/);
+
+		// With browser:read the call reaches owner-scoped session resolution; an unknown handle is a safe tool error.
+		const readToken = await issueToken(browser, "browser-reader", { resource: `${base}/browser-mcp`, scope: ["browser:access", "browser:read"] });
+		const readCall = await call(readToken, "aetherica_browser_read", { session_id: "00000000-0000-4000-8000-000000000000" });
+		assert.equal(readCall.status, 200);
+		const readBody = await readCall.json() as { result?: { isError?: boolean; content?: { text?: string }[] } };
+		assert.equal(readBody.result?.isError, true);
+		assert.match(readBody.result?.content?.[0]?.text ?? "", /not found/i);
 	} finally {
 		await browser.shutdown("Browser MCP OAuth resource test");
 	}

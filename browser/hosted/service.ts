@@ -4,9 +4,10 @@ import { BrowserbaseProvider } from "../providers/browserbase.ts";
 import { HyperbrowserProvider } from "../providers/hyperbrowser.ts";
 import { SteelProvider } from "../providers/steel.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
-import { BrowserSessionManager } from "../sessions/manager.ts";
+import { BrowserSessionManager, type ReconcileSummary } from "../sessions/manager.ts";
 import { SqliteBrowserSessionStore } from "../sessions/sqlite-store.ts";
 import { BrowserRuntime } from "../providers/runtime.ts";
+import { sweepArtifacts } from "../core/artifacts.ts";
 import { BrowserToolRegistry } from "./tool-registry.ts";
 
 export interface HostedBrowserEnvironment {
@@ -17,17 +18,31 @@ export interface HostedBrowserEnvironment {
   BROWSERBASE_PROJECT_ID?: string;
   AETHERICA_BROWSER_PROVIDER_ORDER?: string;
   AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
+  AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
+  AETHERICA_BROWSER_ACTION_TIMEOUT_MS?: string;
+  AETHERICA_BROWSER_RECONCILE_INTERVAL_MS?: string;
+  AETHERICA_BROWSER_ARTIFACT_RETENTION_MS?: string;
+  /**
+   * Operator attestation that the provider's browser egress and the host firewall restrict
+   * connections to public internet addresses. Code cannot verify the provider's network, so the
+   * service refuses to start unless this is set to the one accepted value.
+   */
+  AETHERICA_BROWSER_PROVIDER_EGRESS?: string;
 }
 
 export interface HostedBrowserService {
   registry: BrowserToolRegistry;
   runtime: BrowserRuntime;
+  sessions: BrowserSessionManager;
   store: SqliteBrowserSessionStore;
   providers: ProviderRouter;
+  /** Expiry/orphan reconciliation; the initial recovery pass has already run before construction returns. */
+  reconcile(): Promise<ReconcileSummary>;
   close(): void;
 }
 
 const PROVIDERS = new Set(["steel", "hyperbrowser", "browserbase"]);
+const REQUIRED_EGRESS_ATTESTATION = "restricted-public-only";
 
 function providerOrder(raw?: string): Array<"steel"|"hyperbrowser"|"browserbase"> {
   if (!raw) return ["steel","hyperbrowser","browserbase"];
@@ -45,29 +60,71 @@ function ownerLimit(raw?:string):number {
   return n;
 }
 
+function bounded(raw:string|undefined,name:string,fallback:number,min:number,max:number):number {
+  if(raw===undefined || raw==="")return fallback;
+  const n=Number(raw);
+  if(!Number.isInteger(n)||n<min||n>max)throw new Error(`${name} must be an integer from ${min} to ${max}.`);
+  return n;
+}
+
 /**
  * Build the hosted browser capability without starting a provider session.
  * This factory is deliberately side-effect free with respect to provider billing: credentials are
  * only checked for presence by health(); no remote API is called until a user creates a session.
+ * The initial reconciliation only inspects provider state for sessions that already exist.
  */
 export async function createHostedBrowserService(options:{
   dataDir:string;
   env:HostedBrowserEnvironment;
   engineFactory?:ConstructorParameters<typeof BrowserRuntime>[1];
+  /** Replica count for this deployment. SQLite is single-process: anything but 1 is refused. */
+  replicas?:number;
+  now?:()=>number;
 }):Promise<HostedBrowserService>{
   const dataDir=resolve(options.dataDir);
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const env=options.env;
+  if(options.replicas!==undefined && options.replicas!==1){
+    throw new Error("Hosted Browser MCP requires exactly one process/replica: the session store is single-process SQLite. Use AETHERICA_BROWSER_REPLICAS=1 or leave it unset.");
+  }
+  if((env.AETHERICA_BROWSER_PROVIDER_EGRESS??"").trim()!==REQUIRED_EGRESS_ATTESTATION){
+    throw new Error(`AETHERICA_BROWSER_PROVIDER_EGRESS must be ${REQUIRED_EGRESS_ATTESTATION}: the provider's browser egress and the host firewall must restrict connections to public internet addresses (no RFC1918, loopback, link-local/metadata or IPv6 ULA). Code cannot verify the provider network, so the service refuses to start without this attestation.`);
+  }
   const order=providerOrder(env.AETHERICA_BROWSER_PROVIDER_ORDER);
   const maxSessions=ownerLimit(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER);
+  const ttlMs=bounded(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS,"AETHERICA_BROWSER_SESSION_TTL_SECONDS",15*60,60,24*60*60)*1000;
+  const actionTimeoutMs=bounded(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS,"AETHERICA_BROWSER_ACTION_TIMEOUT_MS",45_000,1_000,120_000);
+  const reconcileIntervalMs=bounded(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS,"AETHERICA_BROWSER_RECONCILE_INTERVAL_MS",60_000,5_000,60*60_000);
+  const artifactRetentionMs=bounded(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS,"AETHERICA_BROWSER_ARTIFACT_RETENTION_MS",15*60_000,60_000,24*60*60_000);
   const providers=new ProviderRouter([
     new SteelProvider({apiKey:env.STEEL_API_KEY}),
     new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY}),
     new BrowserbaseProvider({apiKey:env.BROWSERBASE_API_KEY,projectId:env.BROWSERBASE_PROJECT_ID}),
   ],{order});
   const store=new SqliteBrowserSessionStore(join(dataDir,"browser-sessions.sqlite"));
-  const sessions=new BrowserSessionManager(providers,store,maxSessions);
-  const runtime=new BrowserRuntime(sessions,options.engineFactory);
+  const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,...(options.now?{now:options.now}:{})});
+  const runtime=new BrowserRuntime(sessions,options.engineFactory,{actionTimeoutMs});
   const registry=new BrowserToolRegistry(runtime);
-  return {registry,runtime,store,providers,close:()=>store.close()};
+  const reconcile=()=>sessions.reconcile();
+
+  // Restart recovery: reconcile existing records and remove artifacts left by a crash.
+  await reconcile().catch(()=>{ /* provider state stays fail-closed; resolve() refuses unreconciled sessions */ });
+  await sweepArtifacts({maxAgeMs:artifactRetentionMs}).catch(()=>{});
+
+  let closed=false;
+  const timer=setInterval(()=>{
+    void reconcile().catch(()=>{});
+    void sweepArtifacts({maxAgeMs:artifactRetentionMs}).catch(()=>{});
+  },reconcileIntervalMs);
+  timer.unref?.();
+
+  return {
+    registry,runtime,sessions,store,providers,reconcile,
+    close:()=>{
+      if(closed)return;
+      closed=true;
+      clearInterval(timer);
+      store.close();
+    },
+  };
 }

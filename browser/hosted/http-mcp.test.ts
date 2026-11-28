@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BrowserMcpHttpTransport } from "./http-mcp.ts";
+import { BrowserScopeError } from "./tool-registry.ts";
 
 const resource="https://browser.example.com/browser-mcp";
 const now=Math.floor(Date.now()/1000);
 const calls:Array<{owner:string;name:string;args:Record<string,unknown>}>= [];
 const registry={
   list:()=>[{name:"aetherica_browser_read",inputSchema:{type:"object",properties:{}}}],
-  call:async(ctx:{ownerId:string},name:string,args:Record<string,unknown>)=>{calls.push({owner:ctx.ownerId,name,args});return {status:"OK",data:{text:"hello"}};}
+  call:async(ctx:{ownerId:string;scopes?:readonly string[]},name:string,args:Record<string,unknown>)=>{calls.push({owner:ctx.ownerId,name,args});return {status:"OK",data:{text:"hello"},scopes:ctx.scopes};}
 };
 const transport=new BrowserMcpHttpTransport({
   registry:registry as any,
@@ -81,4 +82,29 @@ test("transport does not expose raw internal exception messages or local paths",
   const body=await response.text();
   assert.equal(body.includes("/tmp/aetherica-browser"),false);
   assert.match(body,/Browser action failed/);
+});
+
+test("the authenticated handoff carries token scopes and refuses missing operation scopes",async()=>{
+  const scoped:Array<readonly string[]|undefined>=[];
+  const scopedTransport=new BrowserMcpHttpTransport({
+    registry:{
+      list:()=>[],
+      call:async(ctx:{ownerId:string;scopes?:readonly string[]},name:string)=>{
+        scoped.push(ctx.scopes);
+        if(name==="needs-write" && !ctx.scopes?.includes("browser:write")) throw new BrowserScopeError(name,"browser:write");
+        return {status:"OK"};
+      }
+    } as any,
+    resourceUri:resource,
+    verifyToken:async()=>null
+  });
+  const body=(method:string,params:Record<string,unknown>={})=>JSON.stringify({jsonrpc:"2.0",id:1,method,params});
+  const headers={"content-type":"application/json",accept:"application/json, text/event-stream","mcp-protocol-version":"2025-11-25"};
+  const ok=await scopedTransport.fetchAuthenticated(new Request(resource,{method:"POST",headers,body:body("tools/call",{name:"aetherica_browser_read",arguments:{}})}),"verified-owner",["browser:access","browser:read"]);
+  assert.equal(ok.status,200);
+  assert.deepEqual(scoped.at(-1),["browser:access","browser:read"]);
+  const denied=await scopedTransport.fetchAuthenticated(new Request(resource,{method:"POST",headers,body:body("tools/call",{name:"needs-write",arguments:{}})}),"verified-owner",["browser:access","browser:read"]);
+  const payload=await denied.json() as any;
+  assert.equal(payload.error.code,-32003);
+  assert.match(payload.error.message,/browser:write/);
 });

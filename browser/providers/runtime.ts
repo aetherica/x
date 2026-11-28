@@ -3,20 +3,34 @@ import { BrowserSessionManager, type PublicSessionHandle } from "../sessions/man
 
 export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
 
+/** A browser action exceeded its per-action time budget and the engine was closed. */
+export class BrowserActionTimeoutError extends Error {
+  readonly timeoutMs: number;
+  constructor(timeoutMs: number) {
+    super("Browser action exceeded its time budget.");
+    this.name = "BrowserActionTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+export const DEFAULT_ACTION_TIMEOUT_MS = 45_000;
+
 /**
  * Owner-scoped orchestration between provider sessions and the Browser Core contract.
- * Authentication is intentionally supplied by the future MCP gateway; callers must pass
- * a verified owner subject, never an email or client-provided identity.
+ * Authentication is intentionally supplied by the MCP gateway; callers must pass a verified owner
+ * subject, never an email or client-provided identity.
  */
 export class BrowserRuntime {
   private readonly sessions: BrowserSessionManager;
   private readonly engineFactory: BrowserEngineFactory | null;
+  private readonly actionTimeoutMs: number;
   private readonly engines = new Map<string,BrowserEngine>();
   private readonly queues = new Map<string,Promise<unknown>>();
 
-  constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory) {
+  constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory, options: { actionTimeoutMs?: number } = {}) {
     this.sessions = sessions;
     this.engineFactory = engineFactory ?? null;
+    this.actionTimeoutMs = Math.max(1_000, Math.min(options.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS, 120_000));
   }
 
   /** Load Playwright only on first actual browser-session creation/action, not service startup. */
@@ -77,7 +91,7 @@ export class BrowserRuntime {
 
   private async run<T extends BrowserResult>(ownerId:string,sessionId:string,action:(engine:BrowserEngine)=>Promise<T>):Promise<T> {
     return this.enqueue(ownerId,sessionId,async()=>{
-      // resolve() enforces owner/session isolation before every browser operation.
+      // resolve() enforces owner/session isolation and fail-closed provider state before every operation.
       const remote=await this.sessions.resolve(ownerId,sessionId);
       const key=this.key(ownerId,sessionId);
       let engine=this.engines.get(key);
@@ -85,8 +99,29 @@ export class BrowserRuntime {
         engine=await this.makeEngine(remote.cdpUrl);
         this.engines.set(key,engine);
       }
-      return action(engine);
+      return this.withBudget(key,()=>action(engine));
     });
+  }
+
+  /** Bound one action; on timeout the engine is closed so the next call reconnects cleanly. */
+  private async withBudget<T>(key:string,action:()=>Promise<T>):Promise<T> {
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const timeout=new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(new BrowserActionTimeoutError(this.actionTimeoutMs)),this.actionTimeoutMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([action(),timeout]);
+    } catch(error) {
+      if (error instanceof BrowserActionTimeoutError) {
+        const engine=this.engines.get(key);
+        this.engines.delete(key);
+        await engine?.close().catch(()=>{});
+      }
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private enqueue<T>(ownerId:string,sessionId:string,action:()=>Promise<T>):Promise<T> {

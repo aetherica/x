@@ -14,9 +14,16 @@ export interface BrowserMcpEnvironment {
 	BROWSERBASE_PROJECT_ID?: string;
 	AETHERICA_BROWSER_PROVIDER_ORDER?: string;
 	AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
+	AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
+	AETHERICA_BROWSER_ACTION_TIMEOUT_MS?: string;
+	AETHERICA_BROWSER_RECONCILE_INTERVAL_MS?: string;
+	AETHERICA_BROWSER_ARTIFACT_RETENTION_MS?: string;
+	AETHERICA_BROWSER_PROVIDER_EGRESS?: string;
 }
 export interface BrowserMcpSettings {
 	enabled: boolean;
+	/** The browser session store is single-process SQLite; only 1 is accepted. */
+	replicas: number;
 	env: BrowserMcpEnvironment;
 }
 
@@ -120,8 +127,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 
 	const browserFlag = (env.AETHERICA_BROWSER_MCP_ENABLED ?? "false").trim().toLowerCase();
 	if (!["true", "false", "1", "0"].includes(browserFlag)) throw new ConfigError("AETHERICA_BROWSER_MCP_ENABLED must be true, false, 1 or 0");
+	const enabled = browserFlag === "true" || browserFlag === "1";
+	// SQLite is a single-process store: refuse a deployment shape that would run more than one writer.
+	// Parsed only when enabled: disabled deployments must not fail on unrelated leftover variables.
+	const replicas = enabled ? int(env, "AETHERICA_BROWSER_REPLICAS", 1, 1, 64) : 1;
+	if (enabled && replicas !== 1) throw new ConfigError("AETHERICA_BROWSER_REPLICAS must be 1: the hosted Browser MCP session store is single-process SQLite and refuses multiple replicas");
+	if (enabled && int(env, "WEB_CONCURRENCY", 1, 1, 1024) !== 1) throw new ConfigError("WEB_CONCURRENCY must be 1 when AETHERICA_BROWSER_MCP_ENABLED is true: the hosted Browser MCP session store is single-process SQLite");
+	const browserEgress = (env.AETHERICA_BROWSER_PROVIDER_EGRESS ?? "").trim();
+	if (enabled && browserEgress !== "restricted-public-only") {
+		throw new ConfigError("AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only is required: the browser provider's egress and the host firewall must restrict connections to public internet addresses. Code cannot verify the provider network, so Browser MCP stays disabled without this attestation");
+	}
 	const browserMcp: BrowserMcpSettings = {
-		enabled: browserFlag === "true" || browserFlag === "1",
+		enabled,
+		replicas,
 		env: {
 			...(env.STEEL_API_KEY ? { STEEL_API_KEY: env.STEEL_API_KEY } : {}),
 			...(env.STEEL_PROJECT_ID ? { STEEL_PROJECT_ID: env.STEEL_PROJECT_ID } : {}),
@@ -130,6 +148,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 			...(env.BROWSERBASE_PROJECT_ID ? { BROWSERBASE_PROJECT_ID: env.BROWSERBASE_PROJECT_ID } : {}),
 			...(env.AETHERICA_BROWSER_PROVIDER_ORDER ? { AETHERICA_BROWSER_PROVIDER_ORDER: env.AETHERICA_BROWSER_PROVIDER_ORDER } : {}),
 			...(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER ? { AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER } : {}),
+			...(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS ? { AETHERICA_BROWSER_SESSION_TTL_SECONDS: env.AETHERICA_BROWSER_SESSION_TTL_SECONDS } : {}),
+			...(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS ? { AETHERICA_BROWSER_ACTION_TIMEOUT_MS: env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS } : {}),
+			...(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS ? { AETHERICA_BROWSER_RECONCILE_INTERVAL_MS: env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS } : {}),
+			...(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS ? { AETHERICA_BROWSER_ARTIFACT_RETENTION_MS: env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS } : {}),
+			...(browserEgress ? { AETHERICA_BROWSER_PROVIDER_EGRESS: browserEgress } : {}),
 		},
 	};
 	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, warnings };

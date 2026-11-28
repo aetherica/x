@@ -42,7 +42,7 @@ export interface Platform<Env extends AppEnv> {
 	version(env: Env): VersionInfo | undefined;
 	fetcher: typeof fetch;
 	/** Authenticated Browser MCP handler; present only in an explicitly enabled Node runtime. */
-	browserMcp?: (request: Request, env: Env, owner: string) => Promise<Response>;
+	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }

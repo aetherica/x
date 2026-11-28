@@ -1,11 +1,47 @@
 import { readFile, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { BrowserRuntime } from "../providers/runtime.ts";
+import { BrowserActionTimeoutError } from "../providers/runtime.ts";
 
 export interface AuthenticatedBrowserContext {
   /** Must be derived from a verified Browser MCP OAuth token subject. */
   ownerId: string;
+  /** Scopes of the verified token; the resource boundary always includes browser:access. */
+  scopes?: readonly string[];
 }
+
+/** Browser operation scopes. `browser:access` admits the resource; each tool needs its operation scope. */
+export const BROWSER_READ_SCOPE = "browser:read";
+export const BROWSER_WRITE_SCOPE = "browser:write";
+export const BROWSER_SUBMIT_SCOPE = "browser:submit";
+
+export class BrowserScopeError extends Error {
+  readonly tool: string;
+  readonly scope: string;
+  constructor(tool: string, scope: string) {
+    super("Permission denied.");
+    this.name = "BrowserScopeError";
+    this.tool = tool;
+    this.scope = scope;
+  }
+}
+
+const READ_TOOLS = new Set([
+  "aetherica_browser_create_session", "aetherica_browser_navigate", "aetherica_browser_read",
+  "aetherica_browser_scrape", "aetherica_browser_screenshot", "aetherica_browser_fetch",
+  "aetherica_browser_close_session",
+]);
+const WRITE_TOOLS = new Set(["aetherica_browser_write", "aetherica_browser_click"]);
+const SUBMIT_TOOLS = new Set(["aetherica_browser_submit"]);
+
+/** Tool-to-scope mapping; unknown tools are rejected before any browser work begins. */
+export function requiredScope(tool: string): string | null {
+  if (READ_TOOLS.has(tool)) return BROWSER_READ_SCOPE;
+  if (WRITE_TOOLS.has(tool)) return BROWSER_WRITE_SCOPE;
+  if (SUBMIT_TOOLS.has(tool)) return BROWSER_SUBMIT_SCOPE;
+  return null;
+}
+
 type ToolDefinition = {
   name:string;
   title:string;
@@ -35,6 +71,10 @@ export class BrowserToolRegistry {
   list():ToolDefinition[]{return BROWSER_TOOLS;}
   async call(context:AuthenticatedBrowserContext,name:string,args:Record<string,unknown> = {}):Promise<unknown>{
     if(!context.ownerId || context.ownerId.length>256) throw new Error("Verified OAuth owner identity is required.");
+    const scope=requiredScope(name);
+    if(!scope) throw new Error("Unknown browser tool.");
+    const granted=context.scopes ?? [];
+    if(!granted.includes(scope)) throw new BrowserScopeError(name,scope);
     const sessionId=typeof args.session_id==="string"?args.session_id:"";
     switch(name){
       case "aetherica_browser_create_session":

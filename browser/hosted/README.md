@@ -10,8 +10,11 @@ The cross-AI browser implementation is in the public repository `aetherica/x`. T
 - Owner-scoped runtime: opaque session handles, ownership checks before each action, per-session serialization and provider cleanup.
 - Hosted MCP tool registry: create session, navigate, read, scrape, write/type, click, submit, screenshot, fetch and close.
 - Artifact packaging: screenshots and fetched files are embedded as MCP content; temporary files are removed.
-- SQLite session store: persistent owner-scoped session metadata and atomic per-owner capacity reservations for a single Node process.
-- Hosted service factory composes the provider router, SQLite store, runtime and MCP tool registry without starting provider sessions.
+- SQLite session store: persistent owner-scoped session metadata (including expiry) and atomic per-owner capacity reservations for a single Node process.
+- Hosted service factory composes the provider router, SQLite store, runtime and MCP tool registry without starting provider sessions. It refuses to start without the provider egress attestation or with more than one replica, and performs restart recovery plus periodic expiry/orphan reconciliation.
+- Lifecycle Gate 4: session TTL and expiry reaping, provider-state reconciliation, per-action time budgets with engine teardown on timeout, atomic per-owner create quotas, orphan cleanup, restart recovery, artifact retention sweep and clean shutdown.
+- Scope isolation: `browser:access` admits the resource; `browser:read`, `browser:write` and `browser:submit` are required per tool and enforced before any browser work.
+- Egress: the PR #19 DNS gate is retained; `createPinnedFetch` checks the resolved address at connection time and disables redirects. This covers browser-owned fetch. Client-side navigation inside the provider browser and the provider's own network remain outside our code's enforcement.
 - Stateless Streamable HTTP MCP transport implements initialize, tools/list and tools/call behind an injected resource/audience-aware token-verifier contract.
 - Browser Core CI tests the provider/runtime/registry/session/transport components.
 
@@ -23,14 +26,25 @@ That does **not** mean Browser MCP should reuse the RIGOR-X access token. Browse
 
 The current Playwright/CDP engine needs a Node execution boundary; it cannot run directly inside the Cloudflare Worker runtime. The hosted service factory now wires the provider router, SQLite session store, runtime and tool registry together. A stateless Streamable HTTP transport is implemented, with token verification deliberately injected so it cannot silently trust client-supplied owner IDs. It is not yet mounted behind a concrete Browser MCP OAuth issuer. The current SQLite store is single-process only; multi-replica deployment requires a shared transactional store.
 
-## Runtime secrets
+## Runtime configuration
 
-Provider adapters read these environment variables:
+Provider adapters read these environment variables (actual existing names):
 
-- `STEEL_API_KEY`
+- `STEEL_API_KEY`, `STEEL_PROJECT_ID`
 - `HYPERBROWSER_API_KEY`
-- `BROWSERBASE_API_KEY`
-- `BROWSERBASE_PROJECT_ID`
+- `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID`
+
+Runtime gates and lifecycle, all optional except the attestation:
+
+- `AETHERICA_BROWSER_MCP_ENABLED` (default `false`)
+- `AETHERICA_BROWSER_REPLICAS` (must be `1` when enabled; `WEB_CONCURRENCY` must also be `1`)
+- `AETHERICA_BROWSER_PROVIDER_EGRESS` (must be `restricted-public-only` when enabled)
+- `AETHERICA_BROWSER_PROVIDER_ORDER` (default `steel,hyperbrowser,browserbase`)
+- `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` (default `3`, range 1–10)
+- `AETHERICA_BROWSER_SESSION_TTL_SECONDS` (default `900`, range 60–86400)
+- `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` (default `45000`, range 1000–120000)
+- `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` (default `60000`, range 5000–3600000)
+- `AETHERICA_BROWSER_ARTIFACT_RETENTION_MS` (default `900000`, range 60000–86400000)
 
 GitHub Actions secrets are not automatically injected into Render, Railway, Cloudflare or another runtime. Configure runtime secrets separately in the chosen service's secret manager. Never put credential values in source, pull requests, chat or logs.
 
@@ -38,9 +52,9 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 
 1. **Implemented in this feature branch:** reuse the existing Aetherica authorization server and account/consent flow as a multi-resource issuer. RIGOR-X remains `/mcp`; Browser MCP is `/browser-mcp`, with an exact distinct audience and mandatory `browser:access` scope. The existing `/mcp` audience remains the default and legacy-grant target for old clients.
 2. **Implemented behind an explicit default-off flag:** Node mounts the service factory and transport only when `AETHERICA_BROWSER_MCP_ENABLED=true`. The Browser resource server validates its own audience and scope, then supplies the owner identity from verified token claims; request bodies cannot select an owner.
-3. **Still a release gate:** the service uses single-process SQLite. Multi-replica hosting needs shared transactional coordination. Provider-session expiry/reconciliation, atomic browser-time budgets, orphan cleanup and crash recovery are not implemented yet.
-4. Enforce network-level egress restrictions against DNS rebinding, IPv4/IPv6 special ranges, metadata endpoints, redirects and client-side navigation.
-5. Complete artifact privacy, size, retention and cleanup policy. Do not expose local filesystem paths or provider CDP URLs.
+3. **Implemented, single-process only:** the service uses single-process SQLite and refuses more than one replica. Multi-replica hosting still needs a shared transactional store. Expiry reaping, provider-state reconciliation, per-action time budgets, atomic per-owner quotas, orphan cleanup and restart recovery are implemented; sessions whose provider state cannot be established fail closed (503) rather than being used.
+4. **Partially enforced:** connection-time pinning and redirect refusal cover browser-owned fetch. DNS rebinding inside the provider's browser and navigation through a compromised page are not enforceable from this repository. `AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only` is an explicit operator attestation, not proof; provider-side egress and host firewall rules must be configured and verified in staging.
+5. Artifact retention/deletion is implemented (temporary artifact root sweep plus immediate removal after embedding). Artifact size limits remain provider/deployment configuration; local paths and CDP URLs are never returned to clients.
 6. Run minimal live provider smoke tests only after explicit approval of possible free-credit use or charge exposure.
 7. Test connection and behavior separately in ChatGPT, Claude, Gemini (where available), and other MCP hosts.
 8. Staging deployment requires explicit owner approval; production requires separate approval.
@@ -54,4 +68,4 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 - A configured environment variable is not proof of provider authentication, account entitlement, remaining quota or available credits.
 - Browser-originated URL checks are defense-in-depth only; network egress controls remain mandatory.
 
-**Status:** Browser engine, provider adapters, owner-scoped runtime, MCP tool definitions, resource-scoped OAuth integration and a default-off Node runtime mount are implemented in this feature branch. Gate 4 lifecycle/accounting, provider-side and host network egress isolation, live provider validation, host acceptance and deployment are not complete.
+**Status:** Browser engine, provider adapters, owner-scoped runtime, MCP tool definitions, resource-scoped OAuth integration with per-tool scopes, a default-off Node runtime mount and Gate 4 lifecycle/accounting are implemented on this feature branch. Residual blockers: provider-side and host network egress isolation is not technically verifiable from code (operator attestation only, fail-closed); no live provider session has been validated; no provider CDP URL sanitization can protect against a provider that ignores its own network policy. Host acceptance and any staging deployment remain unapproved.

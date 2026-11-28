@@ -217,11 +217,15 @@ Aetherica authorization server. It reuses the existing identity, account registr
 consent flow, while keeping its resource URI, token audience and scope distinct:
 
 - RIGOR-X: `<PUBLIC_ORIGIN>/mcp` (legacy default resource).
-- Browser MCP: `<PUBLIC_ORIGIN>/browser-mcp`, requiring `browser:access`.
+- Browser MCP: `<PUBLIC_ORIGIN>/browser-mcp`, requiring `browser:access`. Each tool additionally
+  needs `browser:read` (session, navigate, read, scrape, screenshot, fetch, close),
+  `browser:write` (click, type) or `browser:submit` (submit); a missing operation scope is a
+  JSON-RPC `-32003` error before any browser work starts.
 
 Set `AETHERICA_BROWSER_MCP_ENABLED=true` to opt in. It defaults to **false**, so existing
-deployments do not load the hosted Browser service or expose its resource. The authorization server
-keeps `/mcp` as the default and legacy-grant resource, preserving older clients that omit the RFC 8707
+deployments do not load the hosted Browser service, start a provider, create a session or expose
+the resource; `/browser-mcp` and its metadata stay unmounted. The authorization server keeps `/mcp`
+as the default and legacy-grant resource, preserving older clients that omit the RFC 8707
 `resource` parameter. Tokens are validated for the exact resource audience; a RIGOR-X token is not
 accepted by Browser MCP, and a Browser MCP token is not accepted by RIGOR-X.
 
@@ -230,9 +234,34 @@ Provider credentials are read only from the dedicated provider environment varia
 does not call a provider or create a browser session; a provider session starts only after an
 authenticated MCP tool call requests one.
 
-**Release restriction:** the current Browser session store is single-process SQLite and does not
-yet implement provider-session reconciliation, browser-time budgets, orphan cleanup or crash
-recovery. Keep this feature disabled until Gate 4 is implemented and reviewed. If enabled for
-isolated engineering validation, run one Node process/replica with persistent storage. Provider-side
-egress restrictions and host firewall controls remain mandatory before live navigation. No staging
-or production deployment is implied by this feature-branch change.
+Enable-time requirements (startup fails otherwise):
+
+| Variable | Required value / default |
+| --- | --- |
+| `AETHERICA_BROWSER_MCP_ENABLED` | `false` (default) or `true` |
+| `AETHERICA_BROWSER_REPLICAS` | must be `1`; `WEB_CONCURRENCY` must also be `1` |
+| `AETHERICA_BROWSER_PROVIDER_EGRESS` | must be `restricted-public-only` |
+| `AETHERICA_BROWSER_PROVIDER_ORDER` | `steel,hyperbrowser,browserbase` |
+| `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` | `3` (1–10) |
+| `AETHERICA_BROWSER_SESSION_TTL_SECONDS` | `900` (60–86400) |
+| `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` | `45000` (1000–120000) |
+| `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` | `60000` (5000–3600000) |
+| `AETHERICA_BROWSER_ARTIFACT_RETENTION_MS` | `900000` (60000–86400000) |
+| `STEEL_API_KEY` / `STEEL_PROJECT_ID` | optional provider credentials |
+| `HYPERBROWSER_API_KEY` | optional provider credentials |
+| `BROWSERBASE_API_KEY` / `BROWSERBASE_PROJECT_ID` | optional provider credentials |
+
+Lifecycle: session rows carry an expiry and are reaped (provider stop + row delete); expiries and
+orphaned provider sessions are reconciled at startup and on an interval; each action has a time
+budget and a timed-out engine is closed; owner capacity is reserved atomically in SQLite; artifacts
+are swept after the retention window and removed immediately after embedding; shutdown is clean and
+idempotent. A session whose provider state cannot be established fails closed with `503`; it is
+never assumed healthy.
+
+**Release restriction and residual blocker:** the Browser session store is single-process SQLite,
+so multi-replica hosting is refused rather than run unsafely. Browser-owned fetch uses a
+connection-time pinned DNS lookup and refuses redirects, but client-side navigation inside the
+provider's browser and the provider's own egress cannot be enforced by this repository. The
+`AETHERICA_BROWSER_PROVIDER_EGRESS` value is an explicit operator attestation, not technical proof:
+staging must configure and verify provider-side egress restrictions and host firewall rules before
+untrusted use. No live provider session or deployment is implied by this feature-branch change.
