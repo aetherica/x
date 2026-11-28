@@ -1,9 +1,10 @@
 import { lookup } from "node:dns/promises";
-import type { Resolver } from "../../deploy/cloudflare-ts/src/source.ts";
+
 
 export type HostResolver = (host: string) => Promise<{ addresses: string[]; error: string | null }>;
 type Verdict = string | null;
 
+const SOURCE_SAFETY_PATH = "../../deploy/cloudflare-ts/src/source.ts";
 const DEFAULT_TTL_MS = 15_000;
 const DEFAULT_CACHE_SIZE = 512;
 
@@ -40,8 +41,8 @@ export class ResolvedDestinationGate {
     if (cached && cached.expiresAt > now) return cached.verdict;
     if (cached) this.cache.delete(normalized);
 
-    const shared = await import("../../deploy/cloudflare-ts/src/source.ts");
-    const verdict = await shared.checkResolved(normalized, this.resolveHost as Resolver);
+    const shared = await import(SOURCE_SAFETY_PATH);
+    const verdict = await shared.checkResolved(normalized, this.resolveHost);
     // Only positive public verdicts are cacheable; failures, no-answer and blocked hosts expire immediately.
     if (verdict === null) {
       while (this.cache.size >= this.maxEntries) {
@@ -63,7 +64,7 @@ const defaultGate = new ResolvedDestinationGate();
 
 /** Resolve and check a URL's destination after the shared URL policy has normalized it. */
 export async function checkResolvedDestination(rawUrl: string, gate: ResolvedDestinationGate = defaultGate): Promise<string | null> {
-  const shared = await import("../../deploy/cloudflare-ts/src/source.ts");
+  const shared = await import(SOURCE_SAFETY_PATH);
   const checked = shared.checkUrl(rawUrl);
   if ("error" in checked) return checked.error;
   const host = new URL(checked.url).hostname;
