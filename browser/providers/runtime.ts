@@ -1,6 +1,5 @@
 import type { BrowserEngine, BrowserResult, OpenOptions, ReadOptions, ClickOptions, TypeOptions, SubmitOptions, ScreenshotOptions, DownloadOptions } from "../core/types.ts";
 import { BrowserSessionManager, type PublicSessionHandle } from "../sessions/manager.ts";
-import { CdpBrowserEngine } from "./cdp-engine.ts";
 
 export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
 
@@ -11,20 +10,27 @@ export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
  */
 export class BrowserRuntime {
   private readonly sessions: BrowserSessionManager;
-  private readonly engineFactory: BrowserEngineFactory;
+  private readonly engineFactory: BrowserEngineFactory | null;
   private readonly engines = new Map<string,BrowserEngine>();
   private readonly queues = new Map<string,Promise<unknown>>();
 
-  constructor(sessions: BrowserSessionManager, engineFactory: BrowserEngineFactory = (url)=>new CdpBrowserEngine(url)) {
+  constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory) {
     this.sessions = sessions;
-    this.engineFactory = engineFactory;
+    this.engineFactory = engineFactory ?? null;
+  }
+
+  /** Load Playwright only on first actual browser-session creation/action, not service startup. */
+  private async makeEngine(cdpUrl: string): Promise<BrowserEngine> {
+    if (this.engineFactory) return this.engineFactory(cdpUrl);
+    const { CdpBrowserEngine } = await import("./cdp-engine.ts");
+    return new CdpBrowserEngine(cdpUrl);
   }
 
   async create(ownerId: string): Promise<PublicSessionHandle> {
     const handle = await this.sessions.create(ownerId);
     try {
       const remote = await this.sessions.resolve(ownerId,handle.sessionId);
-      this.engines.set(this.key(ownerId,handle.sessionId),this.engineFactory(remote.cdpUrl));
+      this.engines.set(this.key(ownerId,handle.sessionId),await this.makeEngine(remote.cdpUrl));
       return handle;
     } catch (error) {
       await this.sessions.close(ownerId,handle.sessionId).catch(()=>{});
@@ -76,7 +82,7 @@ export class BrowserRuntime {
       const key=this.key(ownerId,sessionId);
       let engine=this.engines.get(key);
       if (!engine) {
-        engine=this.engineFactory(remote.cdpUrl);
+        engine=await this.makeEngine(remote.cdpUrl);
         this.engines.set(key,engine);
       }
       return action(engine);
