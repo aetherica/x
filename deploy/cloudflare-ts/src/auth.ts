@@ -495,6 +495,24 @@ interface RoutedOAuthHandler<Env> {
 const providers = new Map<string, RoutedOAuthHandler<any>>();
 
 /**
+ * Preserve the pre-existing MCP error-body contract while using OAuthResourceServer's
+ * RFC 6750 Bearer challenge. The library intentionally emits an empty body for invalid tokens;
+ * existing Aetherica hosts and probes also consume {error:"invalid_token"} as JSON.
+ */
+async function preserveInvalidTokenBody(response: Response): Promise<Response> {
+	if (response.status !== 401 || response.body !== null) return response;
+	const challenge = response.headers.get("www-authenticate") ?? "";
+	if (!/error=["']invalid_token["']/i.test(challenge)) return response;
+	const headers = new Headers(response.headers);
+	headers.set("Content-Type", "application/json");
+	return new Response(JSON.stringify({ error: "invalid_token" }), {
+		status: 401,
+		statusText: response.statusText,
+		headers,
+	});
+}
+
+/**
  * The existing Aetherica identity provider issues resource-bound grants for RIGOR-X and,
  * when enabled, Browser MCP. /mcp remains the default and legacy-grant migration resource.
  */
@@ -561,10 +579,10 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 		async fetch(request, env, ctx) {
 			const pathname = new URL(request.url).pathname;
 			if (pathname === "/mcp" || pathname.startsWith("/mcp/") || pathname === "/.well-known/oauth-protected-resource/mcp") {
-				return rigorxResource.fetch(request, env, ctx);
+				return preserveInvalidTokenBody(await rigorxResource.fetch(request, env, ctx));
 			}
 			if (browserResourceServer && (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/") || pathname === "/.well-known/oauth-protected-resource/browser-mcp")) {
-				return browserResourceServer.fetch(request, env, ctx);
+				return preserveInvalidTokenBody(await browserResourceServer.fetch(request, env, ctx));
 			}
 			const appResponse = await applicationRoutes.fetch!(request as Parameters<NonNullable<typeof applicationRoutes.fetch>>[0], env, ctx);
 			if (appResponse.status !== 404) return appResponse;
