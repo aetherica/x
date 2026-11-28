@@ -42,3 +42,14 @@ test("secret separation assertion rejects reused and weak secrets",()=>{
   assert.throws(()=>assertDistinctFromRigorXSecret(new Uint8Array(8),secret));
   assert.doesNotThrow(()=>assertDistinctFromRigorXSecret(secret,new Uint8Array(32).fill(8)));
 });
+
+test("accepts ES256 with a resource-specific public verification key", async () => {
+  const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+  const h=encodeBrowserJwtPart({alg:"ES256",typ:"at+jwt",kid:"ec"});
+  const p=encodeBrowserJwtPart(valid);
+  const input=new TextEncoder().encode(h+"."+p);
+  const sig=new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},pair.privateKey,input));
+  const encoded=btoa(String.fromCharCode(...sig)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  const check=createBrowserTokenVerifier({issuer,audience,keys:[{kid:"ec",alg:"ES256",publicKey:pair.publicKey}],requiredScope:"browser"});
+  assert.equal((await check(h+"."+p+"."+encoded,audience))?.ownerId,"owner-123");
+});
