@@ -15,6 +15,7 @@ export interface BrowserOAuthVerifierOptions {
 }
 
 const encoder = new TextEncoder();
+const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer as ArrayBuffer;
 const decodeBase64Url = (value: string): Uint8Array => {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("bad");
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
@@ -76,15 +77,15 @@ export function createBrowserTokenVerifier(options: BrowserOAuthVerifierOptions)
       const signature = decodeBase64Url(parts[2]!);
       let valid = false;
       if (key.alg === "HS256") {
-        const imported = await crypto.subtle.importKey("raw", key.secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-        valid = await crypto.subtle.verify("HMAC", imported, signature, signingInput);
+        const imported = await crypto.subtle.importKey("raw", asArrayBuffer(key.secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+        valid = await crypto.subtle.verify("HMAC", imported, asArrayBuffer(signature), asArrayBuffer(signingInput));
       } else {
         const publicKey = key.publicKey instanceof CryptoKey
           ? key.publicKey
           : await crypto.subtle.importKey("jwk", key.publicKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
         // JWT ES256 uses a 64-byte IEEE-P1363 signature, the WebCrypto representation.
         if (signature.length !== 64) return null;
-        valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, signature, signingInput);
+        valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, asArrayBuffer(signature), asArrayBuffer(signingInput));
       }
       if (!valid) return null;
 
