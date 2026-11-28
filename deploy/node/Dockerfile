@@ -41,6 +41,11 @@ COPY deploy/cloudflare-ts/src deploy/cloudflare-ts/src
 COPY deploy/cloudflare-ts/public deploy/cloudflare-ts/public
 COPY deploy/cloudflare-ts/migrations/accounts deploy/cloudflare-ts/migrations/accounts
 COPY deploy/node/package.json deploy/node/*.ts deploy/node/*.mjs deploy/node/docker-entrypoint.sh deploy/node/
+COPY browser browser
+# Playwright Core is required only by the opt-in hosted Browser MCP runtime; pin the installed version.
+WORKDIR /app/browser
+RUN npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+WORKDIR /app
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 8787
