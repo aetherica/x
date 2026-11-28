@@ -463,8 +463,8 @@ function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRout
 				if (pathname === "/privacy" && request.method === "GET") return html(PRIVACY_PAGE);
 				if (pathname === "/terms" && request.method === "GET") return html(TERMS_PAGE);
 				if (pathname === "/docs" && request.method === "GET") return html(docsPage(origin));
-				if (pathname === "/signup" && request.method === "POST") return await signupPost(request, env);
-				if (pathname === "/authorize" && request.method === "GET") return await authorizeGet(request, env);
+				if (pathname === "/signup" && request.method === "POST") return await signupPost(request, routedEnv);
+				if (pathname === "/authorize" && request.method === "GET") return await authorizeGet(request, routedEnv);
 				if (pathname === "/authorize" && request.method === "POST") return await authorizePost(request, routedEnv, origin);
 				const callback = providerForCallbackPath(pathname);
 				if (callback && request.method === "GET") return await providerCallback(request, routedEnv, origin, callback, fetcher);
