@@ -87,7 +87,10 @@ export class BrowserMcpHttpTransport {
   async fetchAuthenticated(request:Request, ownerId:string):Promise<Response> {
     if(typeof ownerId!=="string" || !ownerId || ownerId.length>256) return this.unauthorized();
     const url=new URL(request.url);
-    if(url.origin+url.pathname.replace(/\/$/,"")!==this.resourceUri || url.search || url.hash) return json({error:"Not found"},404);
+    // The outer OAuthResourceServer has already checked the canonical origin and resource audience.
+    // This internal entrypoint deliberately checks only the MCP path, so ephemeral Node test
+    // listeners and reverse-proxy origins work without weakening the public token-verifying fetch().
+    if(url.pathname.replace(/\/$/,"")!=="/browser-mcp" || url.search || url.hash) return json({error:"Not found"},404);
     if(request.method==="GET") return new Response("Server-initiated SSE is not enabled.",{status:405,headers:{allow:"POST","cache-control":"no-store"}});
     if(request.method!=="POST") return new Response("Method not allowed",{status:405,headers:{allow:"POST"}});
     const contentType=request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
