@@ -136,3 +136,51 @@ test("shutdown: health reports draining, storage is closed and checkpointed", as
 	const dir = join(s2.config.dataDir, "owners");
 	assert.equal(readdirSync(dir).some((f) => f.endsWith("-wal") && existsSync(join(dir, f))), false);
 });
+
+
+test("Browser MCP is a separate OAuth resource with a dedicated scope and no cross-audience token reuse", async () => {
+	const browser = await startTestServer({ AETHERICA_BROWSER_MCP_ENABLED: "true" });
+	try {
+		const base = browser.url;
+		const unauth = await fetch(`${base}/browser-mcp`, {
+			method: "POST",
+			headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+		});
+		assert.equal(unauth.status, 401);
+		assert.match(unauth.headers.get("www-authenticate") ?? "", /oauth-protected-resource\/browser-mcp/);
+
+		const meta = await (await fetch(`${base}/.well-known/oauth-protected-resource/browser-mcp`)).json() as Record<string, unknown>;
+		assert.equal(meta.resource, `${base}/browser-mcp`);
+		assert.deepEqual(meta.authorization_servers, [base]);
+		assert.deepEqual(meta.scopes_supported, ["browser:access"]);
+
+		const browserToken = await issueToken(browser, "browser-owner", { resource: `${base}/browser-mcp`, scope: ["browser:access"] });
+		const coreToken = await issueToken(browser, "core-owner", { resource: `${base}/mcp` });
+		const noScopeToken = await issueToken(browser, "browser-no-scope", { resource: `${base}/browser-mcp` });
+
+		const headers = (token: string) => ({
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+			"mcp-protocol-version": "2025-11-25",
+		});
+		const rpc = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+		const browserOk = await fetch(`${base}/browser-mcp`, { method: "POST", headers: headers(browserToken), body: rpc });
+		assert.equal(browserOk.status, 200);
+		const browserBody = await browserOk.json() as { result?: { tools?: unknown[] } };
+		assert.equal(browserBody.result?.tools?.length, 10);
+
+		const coreToBrowser = await fetch(`${base}/browser-mcp`, { method: "POST", headers: headers(coreToken), body: rpc });
+		assert.equal(coreToBrowser.status, 401);
+		const browserToCore = await mcp(base, browserToken, "tools/list");
+		assert.equal(browserToCore.status, 401);
+
+		const missingScope = await fetch(`${base}/browser-mcp`, { method: "POST", headers: headers(noScopeToken), body: rpc });
+		assert.equal(missingScope.status, 403);
+		assert.match(missingScope.headers.get("www-authenticate") ?? "", /insufficient_scope/);
+		assert.match(missingScope.headers.get("www-authenticate") ?? "", /browser:access/);
+	} finally {
+		await browser.shutdown("Browser MCP OAuth resource test");
+	}
+});
