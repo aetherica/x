@@ -100,3 +100,22 @@ test("an action that exceeds its time budget closes the engine and fails closed"
   assert.equal((await runtime.read("owner-a",session.sessionId)).status,"OK");
   assert.equal(built,2);
 });
+
+test("a late rejection from a timed-out action is contained",async()=>{
+  const store=new Store(),manager=new BrowserSessionManager(new ProviderRouter([provider()]),store);
+  const runtime=new BrowserRuntime(manager,()=>({
+    name:"late",
+    async open(){await new Promise(r=>setTimeout(r,1_400));throw new Error("late provider failure");},
+    async read(){return{status:"OK",data:{text:"",title:"",url:""}};},
+    async click(){return{status:"OK"};},async type(){return{status:"OK"};},async submit(){return{status:"OK"};},
+    async screenshot(){return{status:"OK",data:{path:"x"}};},async download(){return{status:"OK",data:{path:"x",size:0,content_type:"text/plain"}};},
+    async close(){}
+  }),{actionTimeoutMs:1_000});
+  const session=await runtime.create("owner-late");
+  await assert.rejects(()=>runtime.navigate("owner-late",session.sessionId,{url:"https://example.com"}),(error:unknown)=>{
+    assert.ok(error instanceof BrowserActionTimeoutError);
+    return true;
+  });
+  // Let the abandoned action reject after the budget; an unhandled rejection fails this process.
+  await new Promise(r=>setTimeout(r,600));
+});

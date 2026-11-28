@@ -106,12 +106,17 @@ export class BrowserRuntime {
   /** Bound one action; on timeout the engine is closed so the next call reconnects cleanly. */
   private async withBudget<T>(key:string,action:()=>Promise<T>):Promise<T> {
     let timer:ReturnType<typeof setTimeout>|undefined;
+    const pending=action();
+    // The abandoned action may settle after the budget expired; swallow it so it cannot surface
+    // as an unhandled rejection once the caller already received BrowserActionTimeoutError.
+    pending.catch(()=>{});
+    // The timer must stay referenced: with an unref'd timer an otherwise idle process can exit
+    // before the budget fires, leaving the caller (and the test runner) waiting forever.
     const timeout=new Promise<never>((_,reject)=>{
       timer=setTimeout(()=>reject(new BrowserActionTimeoutError(this.actionTimeoutMs)),this.actionTimeoutMs);
-      timer.unref?.();
     });
     try {
-      return await Promise.race([action(),timeout]);
+      return await Promise.race([pending,timeout]);
     } catch(error) {
       if (error instanceof BrowserActionTimeoutError) {
         const engine=this.engines.get(key);
