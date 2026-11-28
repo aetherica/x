@@ -69,7 +69,6 @@ export class BrowserMcpHttpTransport {
     if(contentType!=="application/json") return json({error:"Content-Type must be application/json."},415);
     const accept=(request.headers.get("accept")??"").toLowerCase();
     if(!accept.includes("application/json") || !accept.includes("text/event-stream")) return json({error:"Accept must include both application/json and text/event-stream."},406);
-
     const auth=request.headers.get("authorization")??"";
     const match=/^Bearer ([A-Za-z0-9._~+\/-]+=*)$/.exec(auth);
     if(!match) return this.unauthorized();
@@ -77,7 +76,24 @@ export class BrowserMcpHttpTransport {
     try { claims=await this.verifyToken(match[1]!,this.resourceUri); } catch { claims=null; }
     if(!claims || claims.audience!==this.resourceUri || !claims.ownerId || claims.ownerId.length>256 ||
       !Number.isFinite(claims.expiresAt) || claims.expiresAt<=Math.floor(Date.now()/1000)) return this.unauthorized();
+    return this.fetchAuthenticated(request, claims.ownerId);
+  }
 
+  /**
+   * Internal handoff for a host that has already validated the Browser MCP resource token.
+   * Never expose this method directly as an HTTP route; ownerId must come only from the
+   * authenticated OAuth resource context, never from request data.
+   */
+  async fetchAuthenticated(request:Request, ownerId:string):Promise<Response> {
+    if(typeof ownerId!=="string" || !ownerId || ownerId.length>256) return this.unauthorized();
+    const url=new URL(request.url);
+    if(url.origin+url.pathname.replace(/\/$/,"")!==this.resourceUri || url.search || url.hash) return json({error:"Not found"},404);
+    if(request.method==="GET") return new Response("Server-initiated SSE is not enabled.",{status:405,headers:{allow:"POST","cache-control":"no-store"}});
+    if(request.method!=="POST") return new Response("Method not allowed",{status:405,headers:{allow:"POST"}});
+    const contentType=request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    if(contentType!=="application/json") return json({error:"Content-Type must be application/json."},415);
+    const accept=(request.headers.get("accept")??"").toLowerCase();
+    if(!accept.includes("application/json") || !accept.includes("text/event-stream")) return json({error:"Accept must include both application/json and text/event-stream."},406);
     const declared=Number(request.headers.get("content-length")??"0");
     if(Number.isFinite(declared)&&declared>MAX_BODY_BYTES) return json({error:"MCP request body exceeds 1 MiB."},413);
     const body=await request.text();
@@ -106,7 +122,7 @@ export class BrowserMcpHttpTransport {
         case "tools/call": {
           if(typeof params.name!=="string") return rpcError(rpc.id??null,-32602,"tools/call requires a tool name.");
           const args=params.arguments&&typeof params.arguments==="object"&&!Array.isArray(params.arguments)?params.arguments as Record<string,unknown>:{};
-          result=toolResult(await this.registry.call({ownerId:claims.ownerId},params.name,args));
+          result=toolResult(await this.registry.call({ownerId:ownerId},params.name,args));
           break;
         }
         default: return rpcError(rpc.id??null,-32601,"Method not found");
