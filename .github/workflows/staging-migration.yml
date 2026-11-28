@@ -2,7 +2,7 @@ name: Staging Migration Gate
 on:
   pull_request:
     branches: [main]
-    paths: ["deploy/node/**"]
+    paths: [".github/workflows/staging-migration.yml", "deploy/node/**"]
   workflow_dispatch:
     inputs:
       apply_staging:
@@ -34,6 +34,7 @@ jobs:
       - name: Run migration twice (idempotency) on disposable Postgres
         env:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/rigorx
+          DATABASE_SSL: disable
           STORAGE: postgres
           NODE_ENV: test
         run: |
