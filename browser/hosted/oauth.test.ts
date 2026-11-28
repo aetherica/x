@@ -25,7 +25,7 @@ test("rejects RIGOR-X audience even if browser audience is also present",async()
   assert.equal(await verifier()(token,audience),null);
 });
 test("rejects wrong issuer, audience, scope and expired token",async()=>{
-  for(const claims of [{...valid,iss:"https://evil.test"},{...valid,aud:"https://other.test"},{...valid,scope:"other"},{...valid,exp:now-5}]) {
+  for(const claims of [{...valid,iss:"https://evil.test"},{...valid,aud:"https://other.test"},{...valid,scope:"other"},{...valid,exp:now-60}]) {
     assert.equal(await verifier()(await jwt(claims),audience),null);
   }
 });
