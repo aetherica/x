@@ -134,6 +134,13 @@ export class PgOwnerStore {
 			} catch (e) {
 				this.drop(key);
 				if (e instanceof SnapshotError) return fail(e.code, `${e.message}; nothing was changed`);
+				// Another process can commit after readMeta() but before ensureLocal() reads the
+				// snapshot. That is an ordinary optimistic-concurrency conflict, not an outage.
+				if (e instanceof Conflict) {
+					if (e.kind === "generation") return fail("OWNER_DELETED_DURING_OPERATION", "this account's data was deleted while the operation ran; nothing was saved");
+					if (attempt < this.o.maxAttempts) await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 25 * attempt) + 5));
+					continue;
+				}
 				return fail("STORAGE_UNAVAILABLE", "owner storage is unavailable; nothing was changed");
 			}
 			const before = this.changes(entry);
