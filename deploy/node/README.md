@@ -241,15 +241,15 @@ Enable-time requirements (startup fails otherwise):
 | `AETHERICA_BROWSER_MCP_ENABLED` | `false` (default) or `true` |
 | `AETHERICA_BROWSER_REPLICAS` | must be `1`; `WEB_CONCURRENCY` must also be `1` |
 | `AETHERICA_BROWSER_PROVIDER_EGRESS` | must be `restricted-public-only` |
-| `AETHERICA_BROWSER_PROVIDER_ORDER` | `steel,hyperbrowser,browserbase` |
+| `AETHERICA_BROWSER_PROVIDER_ORDER` | must be `hyperbrowser` (Steel/Browserbase refused) |
+| `HYPERBROWSER_PROXY_SERVER` | required; operator forward proxy URL (`https`, `http` or `socks5`) |
+| `HYPERBROWSER_PROXY_USERNAME` / `HYPERBROWSER_PROXY_PASSWORD` | optional pair; set both or neither |
 | `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` | `3` (1–10) |
 | `AETHERICA_BROWSER_SESSION_TTL_SECONDS` | `900` (60–86400) |
 | `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` | `45000` (1000–120000) |
 | `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` | `60000` (5000–3600000) |
 | `AETHERICA_BROWSER_ARTIFACT_RETENTION_MS` | `900000` (60000–86400000) |
-| `STEEL_API_KEY` / `STEEL_PROJECT_ID` | optional provider credentials |
 | `HYPERBROWSER_API_KEY` | optional provider credentials |
-| `BROWSERBASE_API_KEY` / `BROWSERBASE_PROJECT_ID` | optional provider credentials |
 
 Lifecycle: session rows carry an expiry and are reaped (provider stop + row delete); expiries and
 orphaned provider sessions are reconciled at startup and on an interval; each action has a time
@@ -258,10 +258,23 @@ are swept after the retention window and removed immediately after embedding; sh
 idempotent. A session whose provider state cannot be established fails closed with `503`; it is
 never assumed healthy.
 
-**Release restriction and residual blocker:** the Browser session store is single-process SQLite,
-so multi-replica hosting is refused rather than run unsafely. Browser-owned fetch uses a
-connection-time pinned DNS lookup and refuses redirects, but client-side navigation inside the
-provider's browser and the provider's own egress cannot be enforced by this repository. The
-`AETHERICA_BROWSER_PROVIDER_EGRESS` value is an explicit operator attestation, not technical proof:
-staging must configure and verify provider-side egress restrictions and host firewall rules before
-untrusted use. No live provider session or deployment is implied by this feature-branch change.
+**Egress:** Hyperbrowser documents custom proxies (`proxyServer`, `proxyServerUsername`,
+`proxyServerPassword` on session creation) but no session-level network policy; `allowOut`,
+`denyOut` and `allowInternetAccess` are documented only for Sandboxes and IPv6 targets are
+unsupported there. Every session therefore carries `useProxy` plus the required
+`HYPERBROWSER_PROXY_SERVER`. The proxy is the actual control and must:
+
+- resolve DNS itself and allow only globally routable IPv4 destinations;
+- deny all IPv6, RFC1918/ULA, loopback, link-local, cloud metadata and other reserved ranges;
+- refuse redirects to denied destinations and log refusals without credentials.
+
+A missing or malformed proxy setting stops startup, and a provider session can never be created
+without the proxy fields. Steel and Browserbase are refused because no equivalent control is
+proved.
+
+**Residual blocker:** the proxy's policy lives outside this repository, so code can only require
+and pass it through. Live provider egress conformance is unverified until a staging session proves
+public IPv4 success plus private, metadata and IPv6 denial through that proxy. The Browser session
+store is also single-process SQLite, so multi-replica hosting is refused rather than run unsafely.
+`AETHERICA_BROWSER_PROVIDER_EGRESS` remains an operator acknowledgement, not technical proof. No
+live provider session or deployment is implied by this feature-branch change.

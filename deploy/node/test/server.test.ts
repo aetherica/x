@@ -151,7 +151,14 @@ test("shutdown: health reports draining, storage is closed and checkpointed", as
 
 
 test("Browser MCP is a separate OAuth resource with a dedicated scope and no cross-audience token reuse", async () => {
-	const browser = await startTestServer({ AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only" });
+	const browser = await startTestServer({
+                AETHERICA_BROWSER_MCP_ENABLED: "true",
+                AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only",
+                AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser",
+                HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443",
+                HYPERBROWSER_PROXY_USERNAME: "ci-user",
+                HYPERBROWSER_PROXY_PASSWORD: "ci-not-a-secret",
+        });
 	try {
 		const base = browser.url;
 		const unauth = await fetch(`${base}/browser-mcp`, {

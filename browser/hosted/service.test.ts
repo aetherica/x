@@ -6,12 +6,16 @@ import { tmpdir } from "node:os";
 import { createHostedBrowserService } from "./service.ts";
 import { SqliteBrowserSessionStore } from "../sessions/sqlite-store.ts";
 
+const EGRESS={AETHERICA_BROWSER_PROVIDER_EGRESS:"restricted-public-only",
+  AETHERICA_BROWSER_PROVIDER_ORDER:"hyperbrowser",
+  HYPERBROWSER_PROXY_SERVER:"https://egress.example:8443"};
+
 test("hosted service composes registry and durable store without starting provider sessions",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-"));
-  const service=await createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_EGRESS:"restricted-public-only"}});
+  const service=await createHostedBrowserService({dataDir:dir,env:EGRESS});
   try {
     assert.equal(service.registry.list().length,10);
-    assert.deepEqual(service.providers.health().map(x=>x.status),["missing_credentials","missing_credentials","missing_credentials"]);
+    assert.deepEqual(service.providers.health().map(x=>x.status),["missing_credentials"]);
     assert.deepEqual(await service.store.listByOwner("owner-a"),[]);
   } finally {
     service.close();
@@ -22,12 +26,10 @@ test("hosted service composes registry and durable store without starting provid
 test("hosted service rejects invalid provider order and concurrency limits",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-config-"));
   try {
-    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_EGRESS:"restricted-public-only",AETHERICA_BROWSER_PROVIDER_ORDER:"steel,unknown"}}),/AETHERICA_BROWSER_PROVIDER_ORDER/);
-    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_EGRESS:"restricted-public-only",AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER:"0"}}),/AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_PROVIDER_ORDER:"steel,unknown"}}),/AETHERICA_BROWSER_PROVIDER_ORDER/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER:"0"}}),/AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER/);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
-
-const EGRESS={AETHERICA_BROWSER_PROVIDER_EGRESS:"restricted-public-only"};
 
 test("hosted service fails closed without the provider egress attestation or with multiple replicas",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-gate-"));
@@ -37,6 +39,9 @@ test("hosted service fails closed without the provider egress attestation or wit
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:EGRESS,replicas:2}),/exactly one process\/replica/);
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_SESSION_TTL_SECONDS:"1"}}),/AETHERICA_BROWSER_SESSION_TTL_SECONDS/);
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_ACTION_TIMEOUT_MS:"999999"}}),/AETHERICA_BROWSER_ACTION_TIMEOUT_MS/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,HYPERBROWSER_PROXY_SERVER:""}}),/HYPERBROWSER_PROXY_SERVER is required/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,HYPERBROWSER_PROXY_SERVER:"ftp://proxy.example"}}),/must use http, https or socks5/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_PROVIDER_ORDER:"steel,hyperbrowser"}}),/Steel and Browserbase sessions have no provider-side egress control/);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 

@@ -48,6 +48,28 @@ test("Hyperbrowser adapter uses API key header and session lifecycle endpoints",
   assert.equal(calls[1]?.init?.method,"PUT");
 });
 
+test("Hyperbrowser sessions go through the configured egress proxy and refuse to run without it", async () => {
+  const calls: Array<{url:string;init?:RequestInit}> = [];
+  const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({url:String(input),init});
+    return new Response(JSON.stringify({id:"hb-2",status:"active",wsEndpoint:"wss://hb.example/cdp"}),{status:200});
+  }) as typeof fetch;
+  const provider = new HyperbrowserProvider({
+    apiKey:"hb-secret", fetcher,
+    egressProxy:{server:"https://egress.example:8443",username:"proxy-user",password:"proxy-pass"},
+    requireEgressProxy:true,
+  });
+  await provider.createSession();
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+    useProxy:true, proxyServer:"https://egress.example:8443",
+    proxyServerUsername:"proxy-user", proxyServerPassword:"proxy-pass",
+  });
+
+  const unproxied = new HyperbrowserProvider({apiKey:"hb-secret", fetcher, requireEgressProxy:true});
+  await assert.rejects(() => unproxied.createSession(), /HYPERBROWSER_PROXY_SERVER/);
+  assert.equal(calls.length, 1);
+});
+
 test("Browserbase adapter requires project ID and uses REQUEST_RELEASE lifecycle", async () => {
   const calls: Array<{url:string;init?:RequestInit}> = [];
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {

@@ -12,6 +12,9 @@ export interface BrowserMcpEnvironment {
 	HYPERBROWSER_API_KEY?: string;
 	BROWSERBASE_API_KEY?: string;
 	BROWSERBASE_PROJECT_ID?: string;
+	HYPERBROWSER_PROXY_SERVER?: string;
+	HYPERBROWSER_PROXY_USERNAME?: string;
+	HYPERBROWSER_PROXY_PASSWORD?: string;
 	AETHERICA_BROWSER_PROVIDER_ORDER?: string;
 	AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
 	AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
@@ -137,6 +140,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	if (enabled && browserEgress !== "restricted-public-only") {
 		throw new ConfigError("AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only is required: the browser provider's egress and the host firewall must restrict connections to public internet addresses. Code cannot verify the provider network, so Browser MCP stays disabled without this attestation");
 	}
+	// Hyperbrowser is the only provider with a documented custom proxy, and that proxy is the egress control.
+	const browserOrder = (env.AETHERICA_BROWSER_PROVIDER_ORDER ?? "hyperbrowser").split(",").map((value) => value.trim()).filter(Boolean);
+	if (enabled && browserOrder.some((provider) => provider !== "hyperbrowser")) {
+		throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be hyperbrowser when Browser MCP is enabled: Steel and Browserbase sessions have no egress control this repository can verify");
+	}
+	const proxyServer = (env.HYPERBROWSER_PROXY_SERVER ?? "").trim();
+	if (enabled && !proxyServer) {
+		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when AETHERICA_BROWSER_MCP_ENABLED is true: sessions must leave through an operator-run egress proxy, because Hyperbrowser documents no session-level network policy");
+	}
 	const browserMcp: BrowserMcpSettings = {
 		enabled,
 		replicas,
@@ -147,6 +159,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 			...(env.BROWSERBASE_API_KEY ? { BROWSERBASE_API_KEY: env.BROWSERBASE_API_KEY } : {}),
 			...(env.BROWSERBASE_PROJECT_ID ? { BROWSERBASE_PROJECT_ID: env.BROWSERBASE_PROJECT_ID } : {}),
 			...(env.AETHERICA_BROWSER_PROVIDER_ORDER ? { AETHERICA_BROWSER_PROVIDER_ORDER: env.AETHERICA_BROWSER_PROVIDER_ORDER } : {}),
+			...(proxyServer ? { HYPERBROWSER_PROXY_SERVER: proxyServer } : {}),
+			...(env.HYPERBROWSER_PROXY_USERNAME ? { HYPERBROWSER_PROXY_USERNAME: env.HYPERBROWSER_PROXY_USERNAME } : {}),
+			...(env.HYPERBROWSER_PROXY_PASSWORD ? { HYPERBROWSER_PROXY_PASSWORD: env.HYPERBROWSER_PROXY_PASSWORD } : {}),
 			...(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER ? { AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER } : {}),
 			...(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS ? { AETHERICA_BROWSER_SESSION_TTL_SECONDS: env.AETHERICA_BROWSER_SESSION_TTL_SECONDS } : {}),
 			...(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS ? { AETHERICA_BROWSER_ACTION_TIMEOUT_MS: env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS } : {}),

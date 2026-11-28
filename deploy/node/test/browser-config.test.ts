@@ -49,14 +49,21 @@ test("the single-process SQLite store refuses multi-replica deployment shapes", 
         assert.throws(() => loadConfig(env({ ...base, WEB_CONCURRENCY: "2" })), /WEB_CONCURRENCY must be 1/);
 });
 
+test("enabling Browser MCP requires the operator egress proxy and Hyperbrowser-only order", () => {
+        const base = { AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only" };
+        assert.throws(() => loadConfig(env(base)), /HYPERBROWSER_PROXY_SERVER is required/);
+        assert.throws(() => loadConfig(env({ ...base, HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443", AETHERICA_BROWSER_PROVIDER_ORDER: "steel" })), /must be hyperbrowser/);
+        assert.throws(() => loadConfig(env({ ...base, HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443", AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser,browserbase" })), /must be hyperbrowser/);
+});
+
 test("valid Browser MCP configuration passes only the documented provider and lifecycle variables", () => {
         const config = loadConfig(env({
                 AETHERICA_BROWSER_MCP_ENABLED: "1",
                 AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only",
                 AETHERICA_BROWSER_REPLICAS: "1",
-                STEEL_API_KEY: "test-not-a-real-key",
-                STEEL_PROJECT_ID: "project-id",
-                AETHERICA_BROWSER_PROVIDER_ORDER: "steel",
+                HYPERBROWSER_API_KEY: "test-not-a-real-key",
+                HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443",
+                AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser",
                 AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: "2",
                 AETHERICA_BROWSER_SESSION_TTL_SECONDS: "600",
                 AETHERICA_BROWSER_ACTION_TIMEOUT_MS: "30000",
@@ -65,9 +72,9 @@ test("valid Browser MCP configuration passes only the documented provider and li
         }));
         assert.equal(config.browserMcp.enabled, true);
         assert.deepEqual(config.browserMcp.env, {
-                STEEL_API_KEY: "test-not-a-real-key",
-                STEEL_PROJECT_ID: "project-id",
-                AETHERICA_BROWSER_PROVIDER_ORDER: "steel",
+                HYPERBROWSER_API_KEY: "test-not-a-real-key",
+                HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443",
+                AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser",
                 AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: "2",
                 AETHERICA_BROWSER_SESSION_TTL_SECONDS: "600",
                 AETHERICA_BROWSER_ACTION_TIMEOUT_MS: "30000",

@@ -1,8 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { BrowserbaseProvider } from "../providers/browserbase.ts";
 import { HyperbrowserProvider } from "../providers/hyperbrowser.ts";
-import { SteelProvider } from "../providers/steel.ts";
+import { requireEgressProxy } from "../providers/egress-proxy.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type ReconcileSummary } from "../sessions/manager.ts";
 import { SqliteBrowserSessionStore } from "../sessions/sqlite-store.ts";
@@ -11,22 +10,18 @@ import { sweepArtifacts } from "../core/artifacts.ts";
 import { BrowserToolRegistry } from "./tool-registry.ts";
 
 export interface HostedBrowserEnvironment {
-  STEEL_API_KEY?: string;
-  STEEL_PROJECT_ID?: string;
   HYPERBROWSER_API_KEY?: string;
-  BROWSERBASE_API_KEY?: string;
-  BROWSERBASE_PROJECT_ID?: string;
+  /** Operator-run forward proxy; required. Hyperbrowser has no documented session-level network policy. */
+  HYPERBROWSER_PROXY_SERVER?: string;
+  HYPERBROWSER_PROXY_USERNAME?: string;
+  HYPERBROWSER_PROXY_PASSWORD?: string;
   AETHERICA_BROWSER_PROVIDER_ORDER?: string;
   AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
   AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
   AETHERICA_BROWSER_ACTION_TIMEOUT_MS?: string;
   AETHERICA_BROWSER_RECONCILE_INTERVAL_MS?: string;
   AETHERICA_BROWSER_ARTIFACT_RETENTION_MS?: string;
-  /**
-   * Operator attestation that the provider's browser egress and the host firewall restrict
-   * connections to public internet addresses. Code cannot verify the provider's network, so the
-   * service refuses to start unless this is set to the one accepted value.
-   */
+  /** Acknowledges the proxy requirement; the proxy itself is the egress control. */
   AETHERICA_BROWSER_PROVIDER_EGRESS?: string;
 }
 
@@ -45,8 +40,7 @@ const PROVIDERS = new Set(["steel", "hyperbrowser", "browserbase"]);
 const REQUIRED_EGRESS_ATTESTATION = "restricted-public-only";
 
 function providerOrder(raw?: string): Array<"steel"|"hyperbrowser"|"browserbase"> {
-  if (!raw) return ["steel","hyperbrowser","browserbase"];
-  const values=raw.split(",").map(x=>x.trim()).filter(Boolean);
+  const values=raw ? raw.split(",").map(x=>x.trim()).filter(Boolean) : ["hyperbrowser"];
   if (!values.length || values.some(x=>!PROVIDERS.has(x)) || new Set(values).size!==values.length) {
     throw new Error("AETHERICA_BROWSER_PROVIDER_ORDER must be a unique comma-separated list of steel,hyperbrowser,browserbase.");
   }
@@ -91,16 +85,19 @@ export async function createHostedBrowserService(options:{
     throw new Error(`AETHERICA_BROWSER_PROVIDER_EGRESS must be ${REQUIRED_EGRESS_ATTESTATION}: the provider's browser egress and the host firewall must restrict connections to public internet addresses (no RFC1918, loopback, link-local/metadata or IPv6 ULA). Code cannot verify the provider network, so the service refuses to start without this attestation.`);
   }
   const order=providerOrder(env.AETHERICA_BROWSER_PROVIDER_ORDER);
+  const unenforceable=order.filter(provider=>provider!=="hyperbrowser");
+  if (unenforceable.length) {
+    throw new Error(`AETHERICA_BROWSER_PROVIDER_ORDER=${order.join(",")} is not accepted: Steel and Browserbase sessions have no provider-side egress control this repository can verify, so only hyperbrowser (through the required egress proxy) may run.`);
+  }
+  const egressProxy=requireEgressProxy(env);
   const maxSessions=ownerLimit(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER);
   const ttlMs=bounded(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS,"AETHERICA_BROWSER_SESSION_TTL_SECONDS",15*60,60,24*60*60)*1000;
   const actionTimeoutMs=bounded(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS,"AETHERICA_BROWSER_ACTION_TIMEOUT_MS",45_000,1_000,120_000);
   const reconcileIntervalMs=bounded(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS,"AETHERICA_BROWSER_RECONCILE_INTERVAL_MS",60_000,5_000,60*60_000);
   const artifactRetentionMs=bounded(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS,"AETHERICA_BROWSER_ARTIFACT_RETENTION_MS",15*60_000,60_000,24*60*60_000);
   const providers=new ProviderRouter([
-    new SteelProvider({apiKey:env.STEEL_API_KEY}),
-    new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY}),
-    new BrowserbaseProvider({apiKey:env.BROWSERBASE_API_KEY,projectId:env.BROWSERBASE_PROJECT_ID}),
-  ],{order});
+    new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY, egressProxy, requireEgressProxy:true}),
+  ],{order:["hyperbrowser"]});
   const store=new SqliteBrowserSessionStore(join(dataDir,"browser-sessions.sqlite"));
   const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,...(options.now?{now:options.now}:{})});
   const runtime=new BrowserRuntime(sessions,options.engineFactory,{actionTimeoutMs});

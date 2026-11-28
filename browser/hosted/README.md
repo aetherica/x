@@ -28,18 +28,20 @@ The current Playwright/CDP engine needs a Node execution boundary; it cannot run
 
 ## Runtime configuration
 
-Provider adapters read these environment variables (actual existing names):
+Provider adapters in the hosted service read these environment variables (actual existing names); only Hyperbrowser is accepted, with a mandatory egress proxy:
 
-- `STEEL_API_KEY`, `STEEL_PROJECT_ID`
 - `HYPERBROWSER_API_KEY`
-- `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID`
+- `HYPERBROWSER_PROXY_SERVER`, `HYPERBROWSER_PROXY_USERNAME`, `HYPERBROWSER_PROXY_PASSWORD`
 
-Runtime gates and lifecycle, all optional except the attestation:
+Steel and Browserbase adapters still exist for the local/stdio runtime, but are refused by the
+hosted service because neither has an egress control this repository can verify.
+
+Runtime gates and lifecycle; the attestation and proxy are required when enabled:
 
 - `AETHERICA_BROWSER_MCP_ENABLED` (default `false`)
 - `AETHERICA_BROWSER_REPLICAS` (must be `1` when enabled; `WEB_CONCURRENCY` must also be `1`)
 - `AETHERICA_BROWSER_PROVIDER_EGRESS` (must be `restricted-public-only` when enabled)
-- `AETHERICA_BROWSER_PROVIDER_ORDER` (default `steel,hyperbrowser,browserbase`)
+- `AETHERICA_BROWSER_PROVIDER_ORDER` (default and only accepted value: `hyperbrowser`)
 - `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` (default `3`, range 1–10)
 - `AETHERICA_BROWSER_SESSION_TTL_SECONDS` (default `900`, range 60–86400)
 - `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` (default `45000`, range 1000–120000)
@@ -53,7 +55,7 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 1. **Implemented in this feature branch:** reuse the existing Aetherica authorization server and account/consent flow as a multi-resource issuer. RIGOR-X remains `/mcp`; Browser MCP is `/browser-mcp`, with an exact distinct audience and mandatory `browser:access` scope. The existing `/mcp` audience remains the default and legacy-grant target for old clients.
 2. **Implemented behind an explicit default-off flag:** Node mounts the service factory and transport only when `AETHERICA_BROWSER_MCP_ENABLED=true`. The Browser resource server validates its own audience and scope, then supplies the owner identity from verified token claims; request bodies cannot select an owner.
 3. **Implemented, single-process only:** the service uses single-process SQLite and refuses more than one replica. Multi-replica hosting still needs a shared transactional store. Expiry reaping, provider-state reconciliation, per-action time budgets, atomic per-owner quotas, orphan cleanup and restart recovery are implemented; sessions whose provider state cannot be established fail closed (503) rather than being used.
-4. **Partially enforced:** connection-time pinning and redirect refusal cover browser-owned fetch. DNS rebinding inside the provider's browser and navigation through a compromised page are not enforceable from this repository. `AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only` is an explicit operator attestation, not proof; provider-side egress and host firewall rules must be configured and verified in staging.
+4. **Partially enforced:** connection-time pinning and redirect refusal cover browser-owned fetch. Hyperbrowser documents no session-level network policy (`allowInternetAccess`/`allowOut`/`denyOut` are Sandbox-only and IPv6 targets are unsupported there), so Browser MCP requires `HYPERBROWSER_PROXY_SERVER` and every session is created with `useProxy`. That operator-run proxy must resolve DNS itself, allow only globally routable IPv4, and deny all IPv6, private, loopback, link-local, metadata and reserved ranges. Code cannot inspect the proxy's policy, so live egress conformance remains unverified until a staging session proves public success plus private/metadata/IPv6 denial. `AETHERICA_BROWSER_PROVIDER_EGRESS` remains an acknowledgement, not proof.
 5. Artifact retention/deletion is implemented (temporary artifact root sweep plus immediate removal after embedding). Artifact size limits remain provider/deployment configuration; local paths and CDP URLs are never returned to clients.
 6. Run minimal live provider smoke tests only after explicit approval of possible free-credit use or charge exposure.
 7. Test connection and behavior separately in ChatGPT, Claude, Gemini (where available), and other MCP hosts.
