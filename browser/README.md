@@ -43,7 +43,7 @@ Android/Termux setup is optional developer experimentation, not a consumer requi
 - URL validation and source-layer classification reuse RIGOR-X policies.
 - Robots RFC9309: longest match, Allow wins ties; 5xx disallow, 4xx allow.
 - One-second host pacing; 20-page per site/path-prefix cap.
-- Private/reserved/metadata destinations blocked; redirects checked; final URL rechecked. Hosted deployment additionally requires OS/network egress restrictions.
+- Private/reserved/metadata destinations blocked; redirect hops and final URLs rechecked. Hosted CDP navigation also resolves every public hostname and fails closed when DNS is empty/unavailable or returns any non-public address. Successful public DNS verdicts use a bounded short-TTL cache; failures are never cached. This is resolution-time defence only: it does not pin the browser provider's connection and cannot prevent DNS rebinding/TOCTOU. Hosted deployment additionally requires provider-side and OS/network egress restrictions.
 - Password, OTP, token, secret and hidden fields blocked. Submit requires explicit `confirm:true`.
 - CAPTCHA, login, age challenges and paywalls stop with `NEEDS_HUMAN`.
 - Downloads limited to 10 MiB and PDF/CSV/JSON/TXT/DOCX/XLSX. Tor egress is not implemented; onion URLs are refused.
@@ -56,4 +56,4 @@ Open/read return requested/final URL, timestamp, rendered-DOM SHA-256, title, DL
 
 ## CI
 
-Browser Core CI type-checks and runs fake-WebDriver and provider-adapter tests. It does not launch real provider sessions, install Firefox, or perform a real-browser smoke test. Hosted OAuth, remote gateway, network egress, live-provider and cross-host acceptance remain pending.
+Browser Core CI type-checks and runs fake-WebDriver and provider-adapter tests. It does not launch real provider sessions, install Firefox, or perform a real-browser smoke test. Hosted OAuth issuer integration, remote gateway mounting, network-level egress isolation, live-provider and cross-host acceptance remain pending.
