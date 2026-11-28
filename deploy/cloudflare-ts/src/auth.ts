@@ -18,8 +18,10 @@
 
 import {
 	AuthorizationError,
-	OAuthProvider,
+	OAuthAuthorizationServer,
+	OAuthResourceServer,
 	authorizationErrorRedirect,
+	insufficientScope,
 	type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
 import {
@@ -443,17 +445,19 @@ async function signupPost(request: Request, env: AuthEnv): Promise<Response> {
 	return pending.kind === "grant" ? finishGrant(env, pending.original, owner, h) : finishPageSignIn(env, pending.purpose, owner, h);
 }
 
-function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRoutes | null, fetcher: typeof fetch): ExportedHandler<AuthEnv> {
+function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRoutes | null, fetcher: typeof fetch, oauthForEnv: (env: AuthEnv) => OAuthHelpers): ExportedHandler<AuthEnv> {
 	return {
 		async fetch(request, env) {
+			// Request-bound helpers share the same authorization-server issuer and KV storage.
+			const routedEnv = Object.assign(Object.create(env), { OAUTH_PROVIDER: oauthForEnv(env) }) as AuthEnv;
 			const { pathname } = new URL(request.url);
 			try {
 				const approve = /^\/approve\/(apv_[0-9a-f]{32})$/.exec(pathname);
-				if (approve && call && request.method === "GET") return await approveGet(request, env, origin, approve[1]!, call);
-				if (approve && call && request.method === "POST") return await approvePost(request, env, approve[1]!, call);
-				if (pathname === "/account" && call && request.method === "GET") return await accountGet(request, env, origin, call);
-				if (pathname === "/account" && call && request.method === "POST") return await accountPost(request, env, origin, call);
-				const handled = extra ? await extra(request, env) : null;
+				if (approve && call && request.method === "GET") return await approveGet(request, routedEnv, origin, approve[1]!, call);
+				if (approve && call && request.method === "POST") return await approvePost(request, routedEnv, approve[1]!, call);
+				if (pathname === "/account" && call && request.method === "GET") return await accountGet(request, routedEnv, origin, call);
+				if (pathname === "/account" && call && request.method === "POST") return await accountPost(request, routedEnv, origin, call);
+				const handled = extra ? await extra(request, routedEnv) : null;
 				if (handled) return handled;
 				if (pathname === "/" && request.method === "GET") return html(landingPage(origin));
 				if (pathname === "/privacy" && request.method === "GET") return html(PRIVACY_PAGE);
@@ -461,9 +465,9 @@ function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRout
 				if (pathname === "/docs" && request.method === "GET") return html(docsPage(origin));
 				if (pathname === "/signup" && request.method === "POST") return await signupPost(request, env);
 				if (pathname === "/authorize" && request.method === "GET") return await authorizeGet(request, env);
-				if (pathname === "/authorize" && request.method === "POST") return await authorizePost(request, env, origin);
+				if (pathname === "/authorize" && request.method === "POST") return await authorizePost(request, routedEnv, origin);
 				const callback = providerForCallbackPath(pathname);
-				if (callback && request.method === "GET") return await providerCallback(request, env, origin, callback, fetcher);
+				if (callback && request.method === "GET") return await providerCallback(request, routedEnv, origin, callback, fetcher);
 				return new Response("Not found", { status: 404 });
 			} catch (e) {
 				if (e instanceof AuthorizationError) {
@@ -477,32 +481,96 @@ function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRout
 }
 
 type McpServe<Env> = (request: Request, env: Env, owner: string) => Promise<Response>;
-/** fetcher: used for the token and user-info requests to the sign-in providers (tests substitute it). */
-export interface ProviderDeps { call?: OwnerCall; extra?: ExtraRoutes; fetcher?: typeof fetch }
-const providers = new Map<string, OAuthProvider<any>>();
+/** Dependencies supplied by the platform adapter. */
+export interface ProviderDeps<Env extends AuthEnv = AuthEnv> {
+	call?: OwnerCall;
+	extra?: ExtraRoutes;
+	fetcher?: typeof fetch;
+	/** Present only when the hosted Browser MCP runtime is explicitly enabled by the Node host. */
+	browserMcp?: (request: Request, env: Env, owner: string) => Promise<Response>;
+}
+interface RoutedOAuthHandler<Env> {
+	fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response>;
+}
+const providers = new Map<string, RoutedOAuthHandler<any>>();
 
 /**
- * The provider for one origin. The resource URL must be absolute, and the Worker answers on its
- * workers.dev host and on 127.0.0.1 under `wrangler dev`, so one provider is built per origin.
+ * The existing Aetherica identity provider issues resource-bound grants for RIGOR-X and,
+ * when enabled, Browser MCP. /mcp remains the default and legacy-grant migration resource.
  */
-export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: McpServe<Env>, deps: ProviderDeps = {}): OAuthProvider<Env> {
-	const cached = providers.get(origin);
+export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: McpServe<Env>, deps: ProviderDeps<Env> = {}): RoutedOAuthHandler<Env> {
+	const cached = providers.get(origin) as RoutedOAuthHandler<Env> | undefined;
 	if (cached) return cached;
-	const provider = new OAuthProvider<Env>({
-		apiRoute: "/mcp",
-		apiHandler: {
-			fetch(request: Request, env: Env, ctx: ExecutionContext) {
-				return serveMcp(request, env, (ctx.props as AuthProps).owner);
-			},
-		},
-		defaultHandler: defaultHandler(origin, deps.call ?? null, deps.extra ?? null, deps.fetcher ?? ((input, init) => fetch(input, init))) as ExportedHandler<Env>,
+
+	const mcpResource = `${origin}/mcp`;
+	const browserResource = `${origin}/browser-mcp`;
+	const resources = deps.browserMcp ? [mcpResource, browserResource] : [mcpResource];
+	const authorizationServer = new OAuthAuthorizationServer<Env>({
+		issuer: origin,
+		resources,
+		// Preserve older MCP hosts that omit RFC 8707 resource indicators.
+		defaultResource: mcpResource,
+		legacyGrantResource: mcpResource,
 		authorizeEndpoint: "/authorize",
 		tokenEndpoint: "/token",
 		clientRegistrationEndpoint: "/register",
+		// offline_access was historically available; browser access is an additional resource scope.
+		...(deps.browserMcp ? { scopesSupported: ["browser:access", "offline_access"] } : {}),
 		clientIdMetadataDocumentEnabled: true,
-		resourceMetadata: { resource: `${origin}/mcp`, resource_name: "Aetherica" },
-		// No resolveExternalToken: only tokens issued by this provider are accepted.
 	});
-	providers.set(origin, provider);
-	return provider;
+
+	const validateToken = (env: Env) => (resource: string, token: string) =>
+		authorizationServer.validateToken<AuthProps>(resource, token, env);
+
+	const rigorxResource = new OAuthResourceServer<Env, AuthProps>({
+		resourceMetadata: { resource: mcpResource, authorization_servers: [origin], resource_name: "Aetherica" },
+		validateToken,
+		handler: {
+			fetch(request, env, ctx) {
+				const owner = ctx.props?.owner;
+				if (typeof owner !== "string" || !owner) return Response.json({ error: "Authenticated owner context unavailable." }, { status: 500, headers: { "Cache-Control": "no-store" } });
+				return serveMcp(request, env, owner);
+			},
+		},
+	});
+
+	const browserResourceServer = deps.browserMcp ? new OAuthResourceServer<Env, AuthProps>({
+		resourceMetadata: { resource: browserResource, authorization_servers: [origin], resource_name: "Aetherica Browser" },
+		requiredScopes: ["browser:access"],
+		validateToken,
+		handler: {
+			async fetch(request, env, ctx) {
+				// requiredScopes is advertised by the library; enforce it at the resource boundary.
+				if (!ctx.auth.scope.includes("browser:access")) {
+					return insufficientScope(ctx.auth, ["browser:access"], "Browser MCP access is required.");
+				}
+				const owner = ctx.props?.owner;
+				if (typeof owner !== "string" || !owner) return Response.json({ error: "Authenticated owner context unavailable." }, { status: 500, headers: { "Cache-Control": "no-store" } });
+				return deps.browserMcp!(request, env, owner);
+			},
+		},
+	}) : null;
+
+	const applicationRoutes = defaultHandler(
+		origin, deps.call ?? null, deps.extra ?? null,
+		deps.fetcher ?? ((input, init) => fetch(input, init)),
+		(env) => authorizationServer.getOAuthApi(env),
+	);
+
+	const routed: RoutedOAuthHandler<Env> = {
+		async fetch(request, env, ctx) {
+			const pathname = new URL(request.url).pathname;
+			if (pathname === "/mcp" || pathname.startsWith("/mcp/") || pathname === "/.well-known/oauth-protected-resource/mcp") {
+				return rigorxResource.fetch(request, env, ctx);
+			}
+			if (browserResourceServer && (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/") || pathname === "/.well-known/oauth-protected-resource/browser-mcp")) {
+				return browserResourceServer.fetch(request, env, ctx);
+			}
+			const appResponse = await applicationRoutes.fetch!(request, env);
+			if (appResponse.status !== 404) return appResponse;
+			return authorizationServer.fetch(request, env, ctx);
+		},
+	};
+	providers.set(origin, routed);
+	return routed;
 }
