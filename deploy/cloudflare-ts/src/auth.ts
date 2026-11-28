@@ -566,7 +566,7 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 			if (browserResourceServer && (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/") || pathname === "/.well-known/oauth-protected-resource/browser-mcp")) {
 				return browserResourceServer.fetch(request, env, ctx);
 			}
-			const appResponse = await applicationRoutes.fetch!(request, env, ctx);
+			const appResponse = await applicationRoutes.fetch!(request as Parameters<NonNullable<typeof applicationRoutes.fetch>>[0], env, ctx);
 			if (appResponse.status !== 404) return appResponse;
 			return authorizationServer.fetch(request, env, ctx);
 		},
