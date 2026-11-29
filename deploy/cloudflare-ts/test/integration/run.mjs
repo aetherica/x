@@ -76,7 +76,8 @@ try {
 		const run = await call(owner, "start_run", { task: "integration quota task" });
 		assert.equal(run.ok, true, JSON.stringify(run));
 		const id = run.result.run_id;
-		for (let i = 0; i < 5; i++) assert.equal((await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: "r" })).ok, true);
+		// Use distinct re-entry states so loop detection does not mask the quota boundary being tested.
+		for (let i = 0; i < 5; i++) assert.equal((await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: `t${i}`, reason: `r${i}` })).ok, true);
 		const refused = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: "r" });
 		assert.equal(refused.code, "QUOTA_EXCEEDED");
 		const usage = await call(owner, "usage");
