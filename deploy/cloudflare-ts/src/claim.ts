@@ -9,7 +9,7 @@
 // or URL fails here, which is the point. The page text is untrusted and returned only as a bounded
 // excerpt around the match.
 
-import { checkSource, cleanText, injectionSignals, sharedRegistry, type CheckOptions, type SourceCheck } from "./source.ts";
+import { checkSource, checkUrl, cleanText, injectionSignals, sharedRegistry, type CheckOptions, type SourceCheck } from "./source.ts";
 import { ResourceExhaustedError, Deadline } from "./resilience.ts";
 import { EngineError, invalid, type JsonObject } from "./text.ts";
 
@@ -27,8 +27,70 @@ function decodeEntities(s: string): string {
 	});
 }
 
-/** Visible text of an HTML document: scripts, styles, templates and comments removed, block tags become breaks. */
+/** Elements with no closing tag: hidden or not, there is no content to take out. */
+const VOID_ELEMENTS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
+/** An opening tag's attributes say the element is hidden from readers. */
+function hiddenAttributes(attrs: string): boolean {
+	if (/(?:^|\s)hidden(?=[\s>/=]|$)/i.test(attrs)) return true;
+	if (/(?:^|\s)aria-hidden\s*=\s*["']?true["']?/i.test(attrs)) return true;
+	const style = /(?:^|\s)style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+	const value = style ? style[1] ?? style[2] ?? style[3] ?? "" : "";
+	return /display\s*:\s*none|visibility\s*:\s*hidden/i.test(value);
+}
+
+/**
+ * Splits markup into what a reader sees and what is in the page but hidden from them (the `hidden`
+ * attribute, aria-hidden="true", inline display:none or visibility:hidden). A passage found only in
+ * the hidden half is reported as hidden rather than as confirmed: a reader who opens the page cannot
+ * see it, and a browser's text-fragment link cannot scroll to it either.
+ *
+ * Only inline markup is judged, because a Worker has no CSS engine: a class whose stylesheet hides it
+ * still reads as visible, and content a script reveals later reads as hidden. Nesting is followed, so
+ * a hidden element takes its children with it.
+ */
+export function splitHiddenMarkup(html: string): { visible: string; hidden: string } {
+	let visible = "";
+	let hidden = "";
+	let i = 0;
+	const opening = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
+	for (;;) {
+		opening.lastIndex = i;
+		const m = opening.exec(html);
+		if (!m) { visible += html.slice(i); return { visible, hidden }; }
+		const name = m[1]!.toLowerCase();
+		const attrs = m[2]!;
+		const after = m.index + m[0].length;
+		if (!hiddenAttributes(attrs)) { visible += html.slice(i, after); i = after; continue; }
+		visible += html.slice(i, m.index) + " ";
+		i = after;
+		if (VOID_ELEMENTS.has(name) || /\/\s*$/.test(attrs)) continue;
+		// The element's own closing tag, counting nested elements of the same name.
+		const tag = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi"); // name is [a-z][a-z0-9]*: no metacharacters
+		tag.lastIndex = i;
+		let depth = 1;
+		for (;;) {
+			const t = tag.exec(html);
+			if (!t) { hidden += html.slice(i) + " "; i = html.length; break; }
+			if (t[1]) {
+				if (--depth === 0) { hidden += html.slice(i, t.index) + " "; i = t.index + t[0].length; break; }
+			} else if (!/\/\s*>$/.test(t[0])) depth++;
+		}
+	}
+}
+
+/** Visible text of an HTML document: hidden elements, scripts, styles and comments removed. */
 export function htmlText(html: string): string {
+	return markupText(splitHiddenMarkup(html).visible);
+}
+
+/** Text of the document's hidden elements only (see splitHiddenMarkup). */
+export function hiddenHtmlText(html: string): string {
+	return markupText(splitHiddenMarkup(html).hidden);
+}
+
+/** Text of an HTML fragment: scripts, styles, templates and comments removed, block tags become breaks. */
+function markupText(html: string): string {
 	const stripped = html
 		.replace(/<!--[\s\S]*?-->/g, " ")
 		.replace(/<(script|style|noscript|template|svg|head)\b[\s\S]*?<\/\1\s*>/gi, " ")
@@ -36,6 +98,8 @@ export function htmlText(html: string): string {
 		.replace(/<[^>]+>/g, " ");
 	return decodeEntities(stripped).replace(/[ \t\f\v ]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
 }
+
+const CLOSING_PUNCTUATION = ",.;:!?)]";
 
 function normChar(ch: string): string {
 	if (/\s/.test(ch)) return " ";
@@ -48,40 +112,54 @@ function normChar(ch: string): string {
 }
 
 /**
+ * normChar for every ASCII code point, precomputed: these are what pages are mostly made of, and the
+ * table keeps the hot loop to a lookup instead of an NFKC normalization and five regex replacements
+ * per character. ASCII is NFKC-stable, so only case and the backtick differ from the character itself.
+ */
+const ASCII_NORMALIZED: readonly string[] = Array.from({ length: 128 }, (_, c) => normChar(String.fromCharCode(c)));
+
+/**
  * Comparison form, with the original index of every output character. One pass, used for page and
  * passage alike: compatibility-normalized and case-folded per character, one kind of quote, dash and
  * space, runs of space collapsed, no space before closing or after opening punctuation, trimmed.
  */
 export function normalizeWithMap(original: string): { text: string; map: number[] } {
-	let text = "";
+	const out: string[] = [];
 	const map: number[] = [];
 	let pending = -1; // index of a space not yet written
+	let last = ""; // the character last written: tested instead of the whole text built so far, which
+	// made this loop quadratic (a 1 MiB page took about 37 s of CPU, over the Worker's limit).
 	for (let i = 0; i < original.length;) {
-		const ch = String.fromCodePoint(original.codePointAt(i)!);
-		for (const c of normChar(ch)) {
+		const code = original.charCodeAt(i);
+		let normalized: string;
+		let width: number;
+		if (code < 128) { normalized = ASCII_NORMALIZED[code]!; width = 1; } // the common case, table lookup only
+		else { const ch = String.fromCodePoint(original.codePointAt(i)!); normalized = normChar(ch); width = ch.length; }
+		for (const c of normalized) {
 			if (c === " ") {
-				if (text && pending < 0 && !/[(\[]$/.test(text)) pending = i;
+				if (last && pending < 0 && last !== "(" && last !== "[") pending = i;
 				continue;
 			}
 			if (pending >= 0) {
-				if (!/[,.;:!?)\]]/.test(c)) { text += " "; map.push(pending); }
+				if (!CLOSING_PUNCTUATION.includes(c)) { out.push(" "); map.push(pending); last = " "; }
 				pending = -1;
 			}
-			text += c;
+			out.push(c);
 			map.push(i);
+			last = c;
 		}
-		i += ch.length;
+		i += width;
 	}
-	return { text, map };
+	return { text: out.join(""), map };
 }
 
 export const normalize = (s: string): string => normalizeWithMap(s).text;
 
 /** Finds the passage in the page text; returns the original-text span of the first match. */
-export function findPassage(page: string, passage: string): { start: number; end: number } | null {
+export function findPassage(page: string, passage: string, normalized?: { text: string; map: number[] }): { start: number; end: number } | null {
 	const q = normalize(passage);
 	if (!q) return null;
-	const { text, map } = normalizeWithMap(page);
+	const { text, map } = normalized ?? normalizeWithMap(page);
 	const at = text.indexOf(q);
 	if (at < 0) return null;
 	const lastIndex = map[at + q.length - 1]!;
@@ -89,19 +167,46 @@ export function findPassage(page: string, passage: string): { start: number; end
 	return { start: map[at]!, end: lastIndex + lastChar.length };
 }
 
-/** How much of the passage occurs in the page as a run of whole words (0..1): reported for a near miss. */
-export function bestRunRatio(page: string, passage: string): number {
+/**
+ * How much of the passage occurs in the page as a run of whole words (0..1): reported for a near miss.
+ *
+ * The longest run of consecutive passage words that appears in the page, as the longest common
+ * substring of the two word sequences, one rolling row of lengths. Words are interned to integers, so
+ * the inner loop compares numbers and never searches the page text; a page word absent from the
+ * passage zeroes the row at once, which is the common case. Cost is bounded by page words times
+ * passage words of integer work. The earlier version ran a binary search of String.includes over the
+ * whole page per passage word, which took about 35 s of CPU on a 1 MiB page and lost the request to
+ * the Worker's CPU limit exactly when a near miss made the hint worth having.
+ */
+export function bestRunRatio(page: string, passage: string, normalizedPage?: string): number {
 	const words = normalize(passage).split(" ").filter(Boolean);
 	if (!words.length) return 0;
-	const t = " " + normalize(page) + " ";
+	const pageWords = (normalizedPage ?? normalize(page)).split(" ").filter(Boolean);
+	if (!pageWords.length) return 0;
+	const ids = new Map<string, number>();
+	const quote = new Int32Array(words.length);
+	for (let j = 0; j < words.length; j++) {
+		let id = ids.get(words[j]!);
+		if (id === undefined) { id = ids.size; ids.set(words[j]!, id); }
+		quote[j] = id;
+	}
+	let prev = new Int32Array(words.length + 1);
+	let cur = new Int32Array(words.length + 1);
+	let prevAllZero = true;
 	let best = 0;
-	for (let i = 0; i < words.length && words.length - i > best; i++) {
-		let lo = best + 1, hi = words.length - i, found = best;
-		while (lo <= hi) { // longest run starting at word i (monotone: a longer run contains the shorter one)
-			const mid = (lo + hi) >> 1;
-			if (t.includes(" " + words.slice(i, i + mid).join(" ") + " ")) { found = mid; lo = mid + 1; } else hi = mid - 1;
+	for (let i = 0; i < pageWords.length && best < words.length; i++) {
+		const w = ids.get(pageWords[i]!);
+		if (w === undefined) { // this page word ends every run
+			if (!prevAllZero) { prev.fill(0); prevAllZero = true; }
+			continue;
 		}
-		best = Math.max(best, found);
+		for (let j = 0; j < words.length; j++) {
+			const run = quote[j] === w ? prev[j]! + 1 : 0;
+			cur[j + 1] = run;
+			if (run > best) best = run;
+		}
+		const swap = prev; prev = cur; cur = swap;
+		prevAllZero = false;
 	}
 	return Math.round((best / words.length) * 100) / 100;
 }
@@ -135,6 +240,20 @@ export function parseClaimArgs(args: JsonObject): ClaimArgs {
 	return { claim, url, quote };
 }
 
+/**
+ * A check that failed on the URL itself, with nothing fetched: `decide` reads this as SOURCE_REFUSED.
+ * Used to settle a URL the outbound policy would refuse (a scheme that cannot be fetched such as
+ * javascript:, data: or file:, a private or reserved address, a malformed URL) before a fetch of the
+ * daily budget is reserved, so bad input costs the owner nothing.
+ */
+function refusedCheck(url: string, reason: string, now: () => Date): SourceCheck {
+	return {
+		ok: false, requested: url, resolved_url: null, final_url: null, redirects: [], status: null, content_type: null,
+		bytes: 0, truncated: false, sha256: null, metadata: null, injection_signals: [], checked_at: now().toISOString(),
+		error: `source refused: ${reason}`,
+	};
+}
+
 const TEXT_TYPES = /\b(text\/html|application\/xhtml\+xml|text\/plain)\b/i;
 
 /** Pure decision from a finished source check: shared by the tool and the tests. */
@@ -158,10 +277,25 @@ export function decide(a: ClaimArgs, c: SourceCheck): JsonObject {
 		return not(`the source is ${c.content_type ?? "of unknown type"}; only HTML and plain-text pages are read for passages`, "UNSUPPORTED_CONTENT");
 	}
 	const raw = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(c.body);
-	const page = /html|xhtml/i.test(c.content_type ?? "") ? htmlText(raw) : raw;
-	const span = findPassage(page, a.quote);
+	const html = /html|xhtml/i.test(c.content_type ?? "");
+	const parts = html ? splitHiddenMarkup(raw) : { visible: raw, hidden: "" };
+	const page = html ? markupText(parts.visible) : parts.visible;
+	const normalized = normalizeWithMap(page);
+	const span = findPassage(page, a.quote, normalized);
 	if (!span) {
-		const near = bestRunRatio(page, a.quote);
+		// In the markup but hidden from readers: say so rather than "not in the page". The reader cannot
+		// see it and a text-fragment link cannot scroll to it, so it is not a confirmed passage either.
+		if (parts.hidden) {
+			const hiddenText = markupText(parts.hidden);
+			if (findPassage(hiddenText, a.quote)) {
+				return not(
+					"the passage is in the page's markup but hidden from readers (display:none, visibility:hidden, hidden or aria-hidden), so someone who opens the page cannot see it",
+					"PASSAGE_HIDDEN",
+					{ hint: "Quote a passage the page actually shows, or say that the page carries this text only in markup a reader does not see." },
+				);
+			}
+		}
+		const near = bestRunRatio(page, a.quote, normalized.text);
 		return not(
 			c.truncated ? `the passage is not in the first ${Math.round(c.bytes / 1024)} KiB of the page (the rest was not downloaded)` : "the passage is not in the page",
 			"QUOTE_NOT_FOUND",
@@ -190,6 +324,9 @@ export function decide(a: ClaimArgs, c: SourceCheck): JsonObject {
  */
 export async function runVerifyClaim(run: (operation: string, args: JsonObject) => Promise<JsonObject>, args: JsonObject, fetcher: typeof fetch = fetch, opts: CheckOptions = {}): Promise<JsonObject> {
 	const a = parseClaimArgs(args);
+	// Decide the URL before reserving: a URL the policy would refuse costs no budget and no fetch.
+	const target = checkUrl(a.url);
+	if ("error" in target) return decide(a, refusedCheck(a.url, target.error, () => new Date()));
 	await run("reserve_fetch", {});
 	const reg = opts.registry ?? sharedRegistry();
 	const deadline = opts.deadline ?? new Deadline(reg.policy.sourceDeadlineMs);

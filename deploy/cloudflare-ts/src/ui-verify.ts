@@ -115,6 +115,8 @@ details code { font-size: 11px; word-break: break-all; }
   }
   function setStatus(t) { $("status").textContent = t || ""; }
   function hostOf(u) { try { return new URL(u).hostname.replace(/^www\\./, ""); } catch { return u || ""; } }
+  // Only a web address is ever handed to the host to open: never javascript:, data: or file:.
+  function webUrl(u) { try { const p = new URL(String(u)); return p.protocol === "http:" || p.protocol === "https:" ? p.href : null; } catch { return null; } }
   function show(id, on) { $(id).classList.toggle("hidden", !on); }
 
   function preview() {
@@ -169,9 +171,9 @@ details code { font-size: 11px; word-break: break-all; }
       ? "Verified means this page, fetched just now, contains this passage. Read it next to the claim and judge whether it really supports it."
       : "Treat the claim as unconfirmed until a source that contains it is found.";
 
-    show("open", !!(r.open_url || s.final_url || s.url));
+    show("open", !!webUrl(r.open_url || s.final_url || s.url));
     $("open").textContent = ok ? "Open source, passage highlighted" : "Open the page";
-    show("show", true);
+    show("show", !!webUrl((r.open_url) || s.final_url || s.url || (args && args.url)));
     show("again", true);
 
     const ev = $("ev"); ev.textContent = "";
@@ -182,13 +184,14 @@ details code { font-size: 11px; word-break: break-all; }
   }
 
   $("open").addEventListener("click", async () => {
-    const url = (last && (last.open_url || (last.source && (last.source.final_url || last.source.url)))) || (args && args.url);
-    if (!url) return;
+    const url = webUrl((last && (last.open_url || (last.source && (last.source.final_url || last.source.url)))) || (args && args.url));
+    if (!url) { setStatus("There is no web address to open for this check."); return; }
     try { await request("ui/open-link", { url }); } catch (e) { setStatus("The app did not open the link: " + e.message); }
   });
   $("show").addEventListener("click", async () => {
     if (!args) return;
-    const url = (last && last.open_url) || args.url;
+    const url = webUrl((last && last.open_url) || args.url);
+    if (!url) { setStatus("There is no web address to open for this check."); return; }
     const text = "Please open " + url + " in your browser and show me where the page says: \\"" + args.quote + "\\". This is the source for the claim: " + args.claim;
     try { await request("ui/message", { role: "user", content: { type: "text", text } }); setStatus("Asked the assistant to open it."); }
     catch (e) { setStatus("This app cannot do that here; use \\u201cOpen source\\u201d instead."); }

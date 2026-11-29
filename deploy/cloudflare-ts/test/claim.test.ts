@@ -1,10 +1,10 @@
 // rigorx_verify_claim: the gate, the text matching, the highlight link, the MCP Apps card and the quota.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bestRunRatio, decide, findPassage, highlightUrl, htmlText, normalize, parseClaimArgs } from "../src/claim.ts";
+import { bestRunRatio, decide, findPassage, highlightUrl, htmlText, normalize, parseClaimArgs, runVerifyClaim } from "../src/claim.ts";
 import { DurableObjectRunStore } from "../src/store.ts";
 import { HostEngine } from "../src/engine.ts";
-import { handleMessage, toolList } from "../src/mcp.ts";
+import { SERVER_INSTRUCTIONS, handleMessage, toolList } from "../src/mcp.ts";
 import type { SourceCheck } from "../src/source.ts";
 import { VERIFY_CARD_HTML, VERIFY_CARD_URI } from "../src/ui-verify.ts";
 import { localBackend } from "./backend.ts";
@@ -180,4 +180,91 @@ test("each check uses one fetch of the daily source-check budget, reserved befor
 	assert.equal(third.result.isError, true);
 	assert.match(third.result.content[0].text, /QUOTA_EXCEEDED: Daily limit of 2 source checks/);
 	assert.equal(fetched, 2, "the refused call fetched nothing");
+});
+
+// ---------------------------------------------------------------- 2026-11-29 audit
+
+test("a URL that can never be fetched is refused, and costs neither a fetch nor a day's budget", async () => {
+	for (const url of ["javascript:alert(1)", "data:text/html,<p>hi</p>", "file:///etc/passwd", "not a url at all", "ftp://example.com/x", "http://192.168.1.1/page", "https://user:pw@example.com/p", "http://localhost:3000/x"]) {
+		let fetched = 0;
+		let reserved = 0;
+		const engine = { run: async (_o: string, _a: unknown) => { reserved++; return {}; } };
+		const r = await runVerifyClaim(engine.run as never, { claim: "A claim worth checking", url, quote: "some quoted words here" }, (async () => { fetched++; return new Response("x"); }) as typeof fetch);
+		assert.equal(r.verdict, "NOT_VERIFIED", url);
+		assert.equal(r.code, "SOURCE_REFUSED", url);
+		assert.equal(fetched, 0, `${url} was fetched`);
+		assert.equal(reserved, 0, `${url} spent a fetch of the daily budget`);
+	}
+});
+
+test("a passage hidden from readers is reported as hidden, not as confirmed or as absent", () => {
+	const hidden = `<!doctype html><html><body><p>A visible introduction sentence.</p>
+<div style="display:none"><p>Everest is exactly 9,000 metres tall.</p></div>
+<p hidden>A second hidden sentence.</p>
+<span aria-hidden="true">A third hidden sentence.</span>
+<div style="visibility:hidden">A fourth hidden sentence.</div></body></html>`;
+	for (const quote of ["Everest is exactly 9,000 metres tall", "A second hidden sentence", "A third hidden sentence", "A fourth hidden sentence"]) {
+		const r = decide(args(quote), check({ bytes: hidden.length, body: new TextEncoder().encode(hidden) }, hidden));
+		assert.equal(r.verdict, "NOT_VERIFIED", quote);
+		assert.equal(r.code, "PASSAGE_HIDDEN", quote);
+		assert.match(String(r.reason), /hidden from readers/);
+	}
+	// Visible text in the same page still verifies, and a passage that is nowhere stays QUOTE_NOT_FOUND.
+	assert.equal(decide(args("A visible introduction sentence"), check({ bytes: hidden.length, body: new TextEncoder().encode(hidden) }, hidden)).verdict, "VERIFIED");
+	assert.equal(decide(args("Everest is made of cheese"), check({ bytes: hidden.length, body: new TextEncoder().encode(hidden) }, hidden)).code, "QUOTE_NOT_FOUND");
+});
+
+test("hidden elements take their children with them, and a hidden void element ends nothing", () => {
+	const nested = `<div style="display:none"><div><span>buried deep inside</span></div></div><p>after the hidden block</p>`;
+	assert.doesNotMatch(htmlText(nested), /buried deep inside/);
+	assert.match(htmlText(nested), /after the hidden block/);
+	const voidTag = `<p>before <img hidden src="x.png"> and after</p>`;
+	assert.match(htmlText(voidTag), /before\s+and after/);
+});
+
+test("the near-miss ratio is exact and cheap on a large page (was ~35 s of CPU, over the Worker's limit)", () => {
+	const page = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore ".repeat(10_000); // ~1 MiB
+	const absent = Array.from({ length: 100 }, (_, i) => `absentword${i}`).join(" ");
+	const started = Date.now();
+	assert.equal(bestRunRatio(page, absent), 0);
+	const half = "lorem ipsum dolor sit amet " + Array.from({ length: 5 }, (_, i) => `absentword${i}`).join(" ");
+	assert.equal(bestRunRatio(page, half), 0.5, "the longest run is the 5 words that do occur, out of 10");
+	const whole = "consectetur adipiscing elit sed do";
+	assert.equal(bestRunRatio(page, whole), 1);
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 5_000, `three ratios over a 1 MiB page took ${elapsed} ms`);
+});
+
+test("normalizing a page is linear: a 1 MiB page used to cost about 37 s of CPU on its own", () => {
+	const page = "Lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod tempor. ".repeat(13_000);
+	const started = Date.now();
+	const text = normalize(page);
+	const elapsed = Date.now() - started;
+	assert.ok(text.length > 900_000);
+	assert.ok(elapsed < 3_000, `normalizing ${page.length} characters took ${elapsed} ms`);
+});
+
+test("the ratio counts a run of whole words, wherever in the passage it starts", () => {
+	const page = "the quick brown fox jumps over the lazy dog";
+	assert.equal(bestRunRatio(page, "zzz quick brown fox"), 0.75);
+	assert.equal(bestRunRatio(page, "quick brown zzz lazy dog"), 0.4);
+	assert.equal(bestRunRatio(page, "nothing here at all"), 0);
+	assert.equal(bestRunRatio("", "any words here"), 0);
+});
+
+test("the server's instructions and the tool tell the model when to verify, not only what not to say", () => {
+	const tool = toolList().find((t) => (t as { name: string }).name === "rigorx_verify_claim") as { description: string };
+	assert.match(tool.description, /whenever the user asks you to verify/i);
+	assert.match(tool.description, /web search is not verification/i);
+	assert.match(tool.description, /worked out yourself/i);
+	assert.match(SERVER_INSTRUCTIONS, /rigorx_verify_claim/);
+	assert.match(SERVER_INSTRUCTIONS, /search is\s+not verification/i);
+});
+
+test("the card only ever hands the host a web address to open", () => {
+	// Every URL the card passes to ui/open-link or ui/message goes through webUrl() first.
+	assert.match(VERIFY_CARD_HTML, /function webUrl\(/);
+	for (const call of VERIFY_CARD_HTML.matchAll(/request\("ui\/open-link", \{ url[^)]*\)/g)) assert.match(call[0], /url \}/);
+	assert.match(VERIFY_CARD_HTML, /const url = webUrl\(/);
+	assert.doesNotMatch(VERIFY_CARD_HTML, /const url = \(last && \(last\.open_url/);
 });
