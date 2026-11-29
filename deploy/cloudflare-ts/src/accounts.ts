@@ -110,13 +110,13 @@ export class AccountRegistry {
 				AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ? AND provider = ?)`)
 				.bind(provider, subject, id, now, now, id, provider, subject, id, provider),
 		]);
-		const existing = await this.db.prepare("SELECT account_id FROM identities WHERE provider = ? AND subject = ?").bind(provider, subject).first<{ account_id: string }>();
-		if (existing) {
-			if (existing.account_id === id) return "linked";
+		const linkedIdentity = await this.db.prepare("SELECT account_id FROM identities WHERE provider = ? AND subject = ?").bind(provider, subject).first<{ account_id: string }>();
+		if (linkedIdentity) {
+			if (linkedIdentity.account_id === id) return "linked";
 			throw new AccountError("That sign-in already belongs to a different Aetherica account. Sign in with it to use that account; accounts are not merged.");
 		}
-		const sameProvider = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
-		if (sameProvider) throw new AccountError("This account already has a sign-in of that kind. Remove it first to use a different one.");
+		const sameProviderAfter = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
+		if (sameProviderAfter) throw new AccountError("This account already has a sign-in of that kind. Remove it first to use a different one.");
 		throw new AccountError("Could not link that sign-in method. The account may have been deleted; sign in again.");
 	}
 
