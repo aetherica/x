@@ -76,8 +76,11 @@ try {
 		const run = await call(owner, "start_run", { task: "integration quota task" });
 		assert.equal(run.ok, true, JSON.stringify(run));
 		const id = run.result.run_id;
-		for (let i = 0; i < 5; i++) assert.equal((await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: `quota-${i}`, reason: `quota accounting attempt ${i}` })).ok, true);
-		const refused = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: "r" });
+		// Distinct reasons: an identical re-entry is refused by the loop guard (src/loop.ts) after three repeats,
+		// before the quota is reached, and this test is about the quota.
+		const reasons = ["first look", "second angle", "third source", "fourth check", "fifth pass", "sixth try"];
+		for (let i = 0; i < 5; i++) assert.equal((await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: reasons[i] })).ok, true, `reenter ${i}`);
+		const refused = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: reasons[5] });
 		assert.equal(refused.code, "QUOTA_EXCEEDED");
 		const usage = await call(owner, "usage");
 		assert.deepEqual(usage.result.calls, { used: 6, limit: 6 });

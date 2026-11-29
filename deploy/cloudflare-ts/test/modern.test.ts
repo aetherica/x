@@ -30,7 +30,7 @@ test("server/discover advertises versions, tools capability, instructions, cache
 	assert.equal(status, 200);
 	const r = body.result;
 	assert.deepEqual(r.supportedVersions, ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]);
-	assert.deepEqual(r.capabilities, { tools: {} });
+	assert.deepEqual(r.capabilities, { tools: {}, resources: {} });
 	assert.match(r.instructions, /control-plane engine/);
 	assert.equal(r.resultType, "complete");
 	assert.equal(r.ttlMs, 3_600_000);
@@ -50,7 +50,7 @@ test("server/discover advertises versions, tools capability, instructions, cache
 test("tools/list and tools/call in the stateless era", async () => {
 	const list = await send(request("tools/list"));
 	assert.equal(list.status, 200);
-	assert.equal(list.body.result.tools.length, 19);
+	assert.equal(list.body.result.tools.length, 20);
 	assert.equal(list.body.result.resultType, "complete");
 	const routed = await send(request("tools/call", { name: "rigorx_route", arguments: { task: "Debug this code" } }, { "Mcp-Name": "rigorx_route" }));
 	assert.equal(routed.status, 200);
@@ -120,6 +120,6 @@ test("removed methods are 404 -32601; notifications get 202; the handshake era i
 	assert.equal(legacy.body.result.protocolVersion, "2025-11-25");
 	const legacyCall = await send(new Request("https://x/mcp", { method: "POST", headers: { "MCP-Protocol-Version": "2025-11-25" },
 		body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) }));
-	assert.equal(legacyCall.body.result.tools.length, 19);
+	assert.equal(legacyCall.body.result.tools.length, 20);
 	assert.equal(legacyCall.body.result.resultType, undefined);
 });

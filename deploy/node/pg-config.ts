@@ -17,7 +17,7 @@ export class DatabaseConfigError extends Error {}
 export interface DatabaseSettings {
 	pool: PoolConfig;
 	/** Safe to log: no user, password or database name. */
-	summary: { host: string; port: number; tls: "verify-full" | "disabled"; pool_max: number };
+	summary: { host: string; port: number; tls: "verify-full" | "disabled"; ca: "custom" | "system" | "none"; pool_max: number };
 	warnings: string[];
 }
 
@@ -72,6 +72,9 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		return n;
 	})();
 	const ca = readCa(env.DATABASE_CA_CERT);
+	// Supabase signs its database certificates with its own root CA, which no system store has: without
+	// DATABASE_CA_CERT the first connection fails with SELF_SIGNED_CERT_IN_CHAIN. Say so before connecting.
+	if (!disable && !ca && /\.supabase\.(com|co)$/i.test(host)) warnings.push("DATABASE_CA_CERT is not set but the host is Supabase, whose certificates are signed by Supabase's own root CA: the connection will fail with SELF_SIGNED_CERT_IN_CHAIN. Set DATABASE_CA_CERT (Supabase: Database Settings -> SSL Configuration -> Download certificate) as an environment variable on this service");
 	const pool: PoolConfig = {
 		host,
 		port,
@@ -83,10 +86,12 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		connectionTimeoutMillis: 10_000,
 		query_timeout: 20_000,
 		application_name: "aetherica-node",
+		// Set at connection startup, so no query races the first one on a new client.
+		options: "-c statement_timeout=15000",
 		// Full verification: certificate chain (against DATABASE_CA_CERT or the system store) and hostname.
 		ssl: disable ? false : { rejectUnauthorized: true, servername: host, ...(ca ? { ca } : {}) },
 	};
-	return { pool, summary: { host, port, tls: disable ? "disabled" : "verify-full", pool_max: max }, warnings };
+	return { pool, summary: { host, port, tls: disable ? "disabled" : "verify-full", ca: disable ? "none" : ca ? "custom" : "system", pool_max: max }, warnings };
 }
 
 /**
@@ -103,7 +108,7 @@ export function storageErrorHint(e: unknown): string | null {
 	if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "The database host name does not exist. Copy the exact host from Supabase (Connect -> Session pooler); do not type it from an example.";
 	if (/tenant or user not found/i.test(message)) return "The pooler does not know this project/user. Copy the Session pooler string exactly: user postgres.<project-ref>, and the exact host Supabase shows (for example aws-0-ap-southeast-1 or aws-1-ap-southeast-1: they are different clusters).";
 	if (/password authentication failed/i.test(message)) return "Wrong database password. Put the current password in DATABASE_URL (reset it in Supabase -> Database Settings if unknown; letters and digits avoid encoding problems).";
-	if (/certificate|self[- ]signed|unable to verify|UNABLE_TO_GET_ISSUER|CERT_/i.test(message + code)) return "TLS verification failed. Set DATABASE_CA_CERT to the provider's CA certificate (Supabase: Database Settings -> SSL Configuration -> Download certificate), the whole PEM text.";
+	if (/certificate|self[- ]signed|unable to verify|UNABLE_TO_GET_ISSUER|CERT_/i.test(message + code)) return "TLS verification failed. Set DATABASE_CA_CERT to the provider's CA certificate (Supabase: Database Settings -> SSL Configuration -> Download certificate), the whole PEM text, as an environment variable of this service (not a secret file). This error line shows ca: \"custom\" once the certificate was read.";
 	if (/does not support SSL/i.test(message)) return "The database refused TLS. Use the provider's TLS endpoint (Supabase pooler or direct host); plain connections are allowed only to localhost outside production.";
 	if (code === "ECONNREFUSED") return "Connection refused. Check the host and that the port is 5432 (Session pooler).";
 	if (code === "ETIMEDOUT" || /timeout/i.test(message)) return "The database did not answer in time. Check the host and port 5432, and that the Supabase project is not paused (free projects pause after 7 days without activity).";

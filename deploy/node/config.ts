@@ -121,7 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	const { rejected } = policyFromEnv(appVars);
 	if (rejected.length) warnings.push(`resilience variables outside their bounds were ignored: ${rejected.map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join(", ")}`);
 
-	const commit = env.RIGORX_VERSION_TAG || env.RENDER_GIT_COMMIT || env.RAILWAY_GIT_COMMIT_SHA || "";
+	const commit = env.RIGORX_VERSION_TAG || env.RENDER_GIT_COMMIT || "";
 	const version = { id: commit || "node-local", tag: commit ? commit.slice(0, 12) : "local", timestamp: new Date().toISOString() };
 	const storage = storageSettings(env, production, warnings);
 	const torSocksUrl = env.TOR_SOCKS_URL?.trim() || null;
