@@ -21,5 +21,22 @@ export function validateUrl(raw:string,options:{hosted?:boolean;allowLocalhost?:
 }
 const SECRET=/password|passwd|passcode|otp|one[-_ ]?time[-_ ]?code|verification[-_ ]?code|secret|api[-_ ]?key|access[-_ ]?token|auth[-_ ]?token|credential/i;
 export function isSensitiveField(m:{type?:string;name?:string;id?:string;label?:string;autocomplete?:string}):boolean{const type=(m.type??"").toLowerCase(),ac=(m.autocomplete??"").toLowerCase();return type==="password"||type==="hidden"||["current-password","new-password","one-time-code"].includes(ac)||SECRET.test([m.name,m.id,m.label].filter(Boolean).join(" "))}
-export function validateDownload(filename:string,contentType:string,size:number,viaTor=false):{ok:true}|{ok:false;reason:string}{if(size<0||size>10*1024*1024)return{ok:false,reason:"Download exceeds the 10 MiB limit"};const ext=filename.toLowerCase().split(".").pop()??"";if(!["pdf","csv","json","txt","docx","xlsx"].includes(ext))return{ok:false,reason:"File type is not permitted"};if(viaTor&&!["text/plain","text/csv","application/json","application/pdf"].some(t=>contentType.toLowerCase().includes(t)))return{ok:false,reason:"Tor downloads are restricted to text, CSV, JSON and PDF"};return{ok:true}}
+const DOWNLOAD_MIME:Record<string,readonly string[]>={
+ pdf:["application/pdf","application/octet-stream"],
+ csv:["text/csv","text/plain","application/csv","application/vnd.ms-excel","application/octet-stream"],
+ json:["application/json","text/json","text/plain","application/octet-stream"],
+ txt:["text/plain","application/octet-stream"],
+ docx:["application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"],
+ xlsx:["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream"]
+};
+export function validateDownload(filename:string,contentType:string,size:number,viaTor=false):{ok:true}|{ok:false;reason:string}{
+ if(size<0||size>10*1024*1024)return{ok:false,reason:"Download exceeds the 10 MiB limit"};
+ const ext=filename.toLowerCase().split(".").pop()??"";
+ const mime=contentType.split(";")[0]?.trim().toLowerCase()??"";
+ const allowed=DOWNLOAD_MIME[ext];
+ if(!allowed)return{ok:false,reason:"File type is not permitted"};
+ if(!allowed.includes(mime))return{ok:false,reason:"Content type does not match the permitted file type"};
+ if(viaTor&&!["pdf","csv","json","txt"].includes(ext))return{ok:false,reason:"Tor downloads are restricted to text, CSV, JSON and PDF"};
+ return{ok:true};
+}
 export const MAX_PAGES_PER_PREFIX=20,MIN_SITE_DELAY_MS=1000,MAX_IDLE_MS=60000,MAX_HOSTED_CONCURRENT=3,HOSTED_DAILY_BROWSER_MINUTES=10;

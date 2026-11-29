@@ -5,8 +5,10 @@ import { requireEgressProxy } from "../providers/egress-proxy.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type ReconcileSummary } from "../sessions/manager.ts";
 import { SqliteBrowserSessionStore } from "../sessions/sqlite-store.ts";
+import { SqliteBrowserMinuteBudget } from "../sessions/minute-budget.ts";
 import { BrowserRuntime } from "../providers/runtime.ts";
 import { sweepArtifacts } from "../core/artifacts.ts";
+import { HOSTED_DAILY_BROWSER_MINUTES } from "../core/policy.ts";
 import { BrowserToolRegistry } from "./tool-registry.ts";
 
 export interface HostedBrowserEnvironment {
@@ -17,6 +19,8 @@ export interface HostedBrowserEnvironment {
   HYPERBROWSER_PROXY_PASSWORD?: string;
   AETHERICA_BROWSER_PROVIDER_ORDER?: string;
   AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
+  /** Per-owner browser minutes per UTC day. */
+  AETHERICA_BROWSER_DAILY_MINUTES?: string;
   AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
   AETHERICA_BROWSER_ACTION_TIMEOUT_MS?: string;
   AETHERICA_BROWSER_RECONCILE_INTERVAL_MS?: string;
@@ -30,6 +34,7 @@ export interface HostedBrowserService {
   runtime: BrowserRuntime;
   sessions: BrowserSessionManager;
   store: SqliteBrowserSessionStore;
+  budget: SqliteBrowserMinuteBudget;
   providers: ProviderRouter;
   /** Expiry/orphan reconciliation; the initial recovery pass has already run before construction returns. */
   reconcile(): Promise<ReconcileSummary>;
@@ -91,6 +96,7 @@ export async function createHostedBrowserService(options:{
   }
   const egressProxy=requireEgressProxy(env);
   const maxSessions=ownerLimit(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER);
+  const dailyMinutes=bounded(env.AETHERICA_BROWSER_DAILY_MINUTES,"AETHERICA_BROWSER_DAILY_MINUTES",HOSTED_DAILY_BROWSER_MINUTES,1,1440);
   const ttlMs=bounded(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS,"AETHERICA_BROWSER_SESSION_TTL_SECONDS",15*60,60,24*60*60)*1000;
   const actionTimeoutMs=bounded(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS,"AETHERICA_BROWSER_ACTION_TIMEOUT_MS",45_000,1_000,120_000);
   const reconcileIntervalMs=bounded(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS,"AETHERICA_BROWSER_RECONCILE_INTERVAL_MS",60_000,5_000,60*60_000);
@@ -99,29 +105,34 @@ export async function createHostedBrowserService(options:{
     new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY, egressProxy, requireEgressProxy:true}),
   ],{order:["hyperbrowser"]});
   const store=new SqliteBrowserSessionStore(join(dataDir,"browser-sessions.sqlite"));
-  const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,...(options.now?{now:options.now}:{})});
+  const budget=new SqliteBrowserMinuteBudget(join(dataDir,"browser-budget.sqlite"),options.now?{now:options.now}:{});
+  const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,dailyBudgetMinutes:dailyMinutes,budget,...(options.now?{now:options.now}:{})});
   const runtime=new BrowserRuntime(sessions,options.engineFactory,{actionTimeoutMs});
   const registry=new BrowserToolRegistry(runtime);
   const reconcile=()=>sessions.reconcile();
 
-  // Restart recovery: reconcile existing records and remove artifacts left by a crash.
-  await reconcile().catch(()=>{ /* provider state stays fail-closed; resolve() refuses unreconciled sessions */ });
+  // Restart recovery: settle expired sessions, then charge reservations orphaned by a crash.
+  // Provider state stays fail-closed; resolve() refuses unreconciled sessions.
+  await reconcile().catch(()=>{});
+  await budget.recover().catch(()=>{});
   await sweepArtifacts({maxAgeMs:artifactRetentionMs}).catch(()=>{});
 
   let closed=false;
   const timer=setInterval(()=>{
     void reconcile().catch(()=>{});
+    void budget.recover().catch(()=>{});
     void sweepArtifacts({maxAgeMs:artifactRetentionMs}).catch(()=>{});
   },reconcileIntervalMs);
   timer.unref?.();
 
   return {
-    registry,runtime,sessions,store,providers,reconcile,
+    registry,runtime,sessions,store,budget,providers,reconcile,
     close:()=>{
       if(closed)return;
       closed=true;
       clearInterval(timer);
       store.close();
+      budget.close();
     },
   };
 }

@@ -14,9 +14,10 @@ test("hosted service composes registry and durable store without starting provid
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-"));
   const service=await createHostedBrowserService({dataDir:dir,env:EGRESS});
   try {
-    assert.equal(service.registry.list().length,10);
+    assert.equal(service.registry.list().length,11);
     assert.deepEqual(service.providers.health().map(x=>x.status),["missing_credentials"]);
     assert.deepEqual(await service.store.listByOwner("owner-a"),[]);
+    assert.deepEqual(await service.budget.snapshot("owner-a",10),{utcDay:new Date().toISOString().slice(0,10),usedMinutes:0,reservedMinutes:0,remainingMinutes:10});
   } finally {
     service.close();
     await rm(dir,{recursive:true,force:true});
@@ -28,6 +29,7 @@ test("hosted service rejects invalid provider order and concurrency limits",asyn
   try {
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_PROVIDER_ORDER:"steel,unknown"}}),/AETHERICA_BROWSER_PROVIDER_ORDER/);
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER:"0"}}),/AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{...EGRESS,AETHERICA_BROWSER_DAILY_MINUTES:"0"}}),/AETHERICA_BROWSER_DAILY_MINUTES/);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 

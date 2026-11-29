@@ -21,11 +21,12 @@ class FakeEngine implements BrowserEngine {
   readonly name="fake";
   closed=false;
   lastUrl="";
+  submitCalls=0;
   async open(options:any):Promise<BrowserResult>{this.lastUrl=options.url;return{status:"OK",data:{url:options.url}};}
   async read():Promise<BrowserResult<{text:string;title:string;url:string}>>{return{status:"OK",data:{text:"page",title:"title",url:this.lastUrl}};}
   async click():Promise<BrowserResult>{return{status:"OK"};}
   async type():Promise<BrowserResult>{return{status:"OK"};}
-  async submit():Promise<BrowserResult>{return{status:"OK"};}
+  async submit():Promise<BrowserResult>{this.submitCalls++;return{status:"OK"};}
   async screenshot():Promise<BrowserResult<{path:string}>>{return{status:"OK",data:{path:"/tmp/test.png"}};}
   async download():Promise<BrowserResult<{path:string;size:number;content_type:string}>>{return{status:"OK",data:{path:"/tmp/file.txt",size:4,content_type:"text/plain"}};}
   async close(){this.closed=true;}
@@ -61,6 +62,45 @@ test("runtime exposes create, navigate, read/scrape, write/type, screenshot, fet
   assert.equal(store.records.size,0);
 });
 
+test("submit is refused before the engine runs without a single-use approval for the exact action",async()=>{
+  const store=new Store(),manager=new BrowserSessionManager(new ProviderRouter([provider()]),store);
+  const made:FakeEngine[]=[];
+  const runtime=new BrowserRuntime(manager,()=>{const e=new FakeEngine();made.push(e);return e;});
+  const session=await runtime.create("owner-a");
+  const missing=await runtime.submit("owner-a",session.sessionId,{selector:"form#pay",confirm:true});
+  assert.equal(missing.status,"BLOCKED");
+  assert.match(missing.message!,/approval_id/);
+  assert.equal(made[0]?.submitCalls,0);
+
+  const ticket=await runtime.requestSubmitApproval("owner-a",session.sessionId,"form#pay");
+  const wrongSelector=await runtime.submit("owner-a",session.sessionId,{selector:"form#other",confirm:true,approval_id:ticket.approval_id});
+  assert.equal(wrongSelector.status,"BLOCKED");
+  assert.match(wrongSelector.message!,/different session or form selector/);
+  assert.equal(made[0]?.submitCalls,0);
+
+  const notConfirmed=await runtime.submit("owner-a",session.sessionId,{selector:"form#pay",confirm:false,approval_id:ticket.approval_id});
+  assert.equal(notConfirmed.status,"BLOCKED");
+  assert.equal(made[0]?.submitCalls,0);
+
+  const submitted=await runtime.submit("owner-a",session.sessionId,{selector:"form#pay",confirm:true,approval_id:ticket.approval_id});
+  assert.equal(submitted.status,"OK");
+  assert.equal(made[0]?.submitCalls,1);
+
+  const reused=await runtime.submit("owner-a",session.sessionId,{selector:"form#pay",confirm:true,approval_id:ticket.approval_id});
+  assert.equal(reused.status,"BLOCKED");
+  assert.match(reused.message!,/already used/);
+  assert.equal(made[0]?.submitCalls,1);
+  await runtime.close("owner-a",session.sessionId);
+});
+
+test("an approval cannot be issued for another owner's session",async()=>{
+  const store=new Store(),manager=new BrowserSessionManager(new ProviderRouter([provider()]),store);
+  const runtime=new BrowserRuntime(manager,()=>new FakeEngine());
+  const session=await runtime.create("owner-a");
+  await assert.rejects(()=>runtime.requestSubmitApproval("owner-b",session.sessionId,"form"),/not found/);
+  await runtime.close("owner-a",session.sessionId);
+});
+
 test("runtime serializes actions for one session",async()=>{
   const store=new Store(),manager=new BrowserSessionManager(new ProviderRouter([provider()]),store);
   let active=0,maxActive=0;
@@ -93,7 +133,11 @@ test("an action that exceeds its time budget closes the engine and fails closed"
   const session=await runtime.create("owner-a");
   await assert.rejects(()=>runtime.navigate("owner-a",session.sessionId,{url:"https://example.com"}),(error:unknown)=>{
     assert.ok(error instanceof BrowserActionTimeoutError);
-    assert.equal(error.timeoutMs,1_000);return true;
+    assert.equal(error.timeoutMs,1_000);
+    assert.equal(error.actionName,"navigate");
+    assert.equal(error.outcomeUnknown,true);
+    assert.match(error.message,/outcome may be unknown.*Inspect the current session before retrying/);
+    return true;
   });
   assert.equal(closed,1);
   // The next action is not stuck behind the timed-out engine: it builds a fresh one.

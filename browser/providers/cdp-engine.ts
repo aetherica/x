@@ -14,6 +14,17 @@ const MAX_REDIRECTS = 10;
 /** Browser-owned Node fetches resolve once, verify the address, then connect to that address. */
 const pinnedFetch = createPinnedFetch();
 
+/** Test seams for the provider path. Production uses Playwright, pinned fetch and the real clock. */
+export interface CdpEngineDependencies {
+  connectOverCDP?: (url: string, options: { timeout: number }) => Promise<Browser>;
+  fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  checkUrl?: (raw: string) => Promise<{ok:true;url:URL}|{ok:false;reason:string}>;
+  classify?: (url: string) => Promise<DiscoveryLayer>;
+  injectionSignals?: (text: string, title: string) => Promise<string[]>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 async function classify(url: string): Promise<DiscoveryLayer> {
   const shared = await loadSharedSourceClassifier();
   return shared.webLayer(shared.canonicalRef(url)) as DiscoveryLayer;
@@ -36,20 +47,6 @@ async function checkUrl(raw: string): Promise<{ok:true;url:URL}|{ok:false;reason
   if (dnsVerdict) return { ok:false, reason:dnsVerdict };
   return { ok:true, url };
 }
-async function safeFetch(raw: string): Promise<Response> {
-  let current = raw;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const checked = await checkUrl(current);
-    if (!checked.ok) throw new Error("Blocked fetch destination: " + checked.reason);
-    const response = await pinnedFetch(checked.url, { redirect:"manual" });
-    if (![301,302,303,307,308].includes(response.status)) return response;
-    const location = response.headers.get("location");
-    await response.body?.cancel().catch(()=>{});
-    if (!location) throw new Error("Redirect without Location");
-    current = new URL(location, current).toString();
-  }
-  throw new Error("Too many redirects");
-}
 async function sha256(value: string): Promise<string> {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -70,10 +67,39 @@ export class CdpBrowserEngine implements BrowserEngine {
   private requestedUrl = "";
   private pageCounters = new Map<string,number>();
   private lastRequest = new Map<string,number>();
+  private readonly connectOverCDP: (url: string, options: { timeout: number }) => Promise<Browser>;
+  private readonly fetchImpl: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  private readonly checkDestination: (raw: string) => Promise<{ok:true;url:URL}|{ok:false;reason:string}>;
+  private readonly classifyUrl: (url: string) => Promise<DiscoveryLayer>;
+  private readonly detectInjectionSignals: (text: string, title: string) => Promise<string[]>;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
 
-  constructor(cdpUrl: string) {
+  constructor(cdpUrl: string, dependencies: CdpEngineDependencies = {}) {
     if (!/^wss:\/\//i.test(cdpUrl)) throw new Error("A secure provider-issued CDP endpoint is required.");
     this.cdpUrl = cdpUrl;
+    this.connectOverCDP = dependencies.connectOverCDP ?? ((url, options) => chromium.connectOverCDP(url, options));
+    this.fetchImpl = dependencies.fetch ?? pinnedFetch;
+    this.checkDestination = dependencies.checkUrl ?? checkUrl;
+    this.classifyUrl = dependencies.classify ?? classify;
+    this.detectInjectionSignals = dependencies.injectionSignals ?? injectionSignals;
+    this.now = dependencies.now ?? Date.now;
+    this.sleep = dependencies.sleep ?? ((ms) => new Promise(resolve => setTimeout(resolve, ms)));
+  }
+
+  private async safeFetch(raw: string): Promise<Response> {
+    let current = raw;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const checked = await this.checkDestination(current);
+      if (!checked.ok) throw new Error("Blocked fetch destination: " + checked.reason);
+      const response = await this.fetchImpl(checked.url, { redirect: "manual" });
+      if (![301,302,303,307,308].includes(response.status)) return response;
+      const location = response.headers.get("location");
+      await response.body?.cancel().catch(()=>{});
+      if (!location) throw new Error("Redirect without Location");
+      current = new URL(location, current).toString();
+    }
+    throw new Error("Too many redirects");
   }
 
   private async connect(): Promise<Page> {
@@ -81,7 +107,7 @@ export class CdpBrowserEngine implements BrowserEngine {
       this.lastUsed = Date.now();
       return this.page;
     }
-    this.browser = await chromium.connectOverCDP(this.cdpUrl, { timeout:20_000 });
+    this.browser = await this.connectOverCDP(this.cdpUrl, { timeout:20_000 });
     const contexts = this.browser.contexts();
     const context = contexts[0] ?? await this.browser.newContext({ acceptDownloads:false });
     const pages = context.pages();
@@ -91,7 +117,7 @@ export class CdpBrowserEngine implements BrowserEngine {
     await this.page.route("**/*", async route => {
       const target = route.request().url();
       if (target.startsWith("http://") || target.startsWith("https://")) {
-        const checked = await checkUrl(target);
+        const checked = await this.checkDestination(target);
         if (!checked.ok) { await route.abort("blockedbyclient"); return; }
         await route.continue();
         return;
@@ -112,7 +138,7 @@ export class CdpBrowserEngine implements BrowserEngine {
   private async enforceCurrentUrl(page: Page): Promise<BrowserResult|null> {
     const current = page.url();
     if (!current || current === "about:blank") return null;
-    const checked = await checkUrl(current);
+    const checked = await this.checkDestination(current);
     if (checked.ok) return null;
     await page.goto("about:blank").catch(()=>{});
     return { status:"BLOCKED", message:"Navigation reached a blocked destination and was stopped: " + checked.reason };
@@ -130,10 +156,10 @@ export class CdpBrowserEngine implements BrowserEngine {
       content_type:null,
       sha256:await sha256(html),
       title,
-      layer:await classify(url),
+      layer:await this.classifyUrl(url),
       via_tor:false,
       engine:this.name,
-      injection_signals:await injectionSignals(text,title),
+      injection_signals:await this.detectInjectionSignals(text,title),
       metadata_note:"CDP rendered-DOM evidence; raw HTTP status, response content type and complete redirect chain are not inferred."
     };
   }
@@ -141,19 +167,21 @@ export class CdpBrowserEngine implements BrowserEngine {
   async open(options: OpenOptions): Promise<BrowserResult> {
     const guard = guardUrl(options.url, true);
     if (guard.status !== "OK") return guard;
-    const checked = await checkUrl(options.url);
+    const checked = await this.checkDestination(options.url);
     if (!checked.ok) return {status:"BLOCKED",message:checked.reason};
     const target = checked.url.toString();
     if (checked.url.hostname.endsWith(".onion")) return {status:"BLOCKED",message:"Tor egress is not configured; onion navigation is refused."};
     const key = prefixKey(checked.url), count = this.pageCounters.get(key) ?? 0;
     if (count >= MAX_PAGES_PER_PREFIX) return {status:"BLOCKED",message:"Page limit reached for this site/path prefix."};
-    const previous = this.lastRequest.get(checked.url.origin) ?? 0;
-    const delay = MIN_SITE_DELAY_MS - (Date.now() - previous);
-    if (delay > 0) await new Promise(resolve=>setTimeout(resolve,delay));
+    const previous = this.lastRequest.get(checked.url.origin);
+    if (previous !== undefined) {
+      const delay = MIN_SITE_DELAY_MS - (this.now() - previous);
+      if (delay > 0) await this.sleep(delay);
+    }
 
     let rules: RobotsRule[] = [];
     try {
-      const robots = await safeFetch(checked.url.origin + "/robots.txt");
+      const robots = await this.safeFetch(checked.url.origin + "/robots.txt");
       if (robotsFetchStatusAllowed(robots.status) && robots.ok) rules = parseRobots(await robots.text());
       else if (!robotsFetchStatusAllowed(robots.status)) return {status:"BLOCKED",message:"robots.txt server error; fail closed."};
     } catch (error) {
@@ -166,7 +194,7 @@ export class CdpBrowserEngine implements BrowserEngine {
     const page = await this.connect();
     this.requestedUrl = target;
     await page.goto(target,{waitUntil:options.wait_until ?? "domcontentloaded",timeout:Math.max(1_000,Math.min(options.timeout_ms ?? 30_000,60_000))});
-    this.lastRequest.set(checked.url.origin,Date.now());
+    this.lastRequest.set(checked.url.origin,this.now());
     this.pageCounters.set(key,count+1);
     const blocked = await this.enforceCurrentUrl(page);
     if (blocked) return blocked;
@@ -182,7 +210,7 @@ export class CdpBrowserEngine implements BrowserEngine {
     const locator = page.locator(selector).first();
     const text = (await locator.innerText({timeout:5_000})).slice(0,Math.max(1,Math.min(options.max_chars ?? 20_000,100_000)));
     const title = await page.title(), url = page.url();
-    const signals = await injectionSignals(text,title), challenge = challengeResult(text);
+    const signals = await this.detectInjectionSignals(text,title), challenge = challengeResult(text);
     return {status:challenge?.status ?? "OK",message:challenge?.message,data:{text,title,url,injection_signals:signals},evidence:await this.evidence(page,this.requestedUrl || url,text,title)};
   }
 
@@ -239,9 +267,9 @@ export class CdpBrowserEngine implements BrowserEngine {
     const guard = guardUrl(options.url,true);
     if (guard.status !== "OK") return {status:guard.status,message:guard.message};
     try {
-      const checked = await checkUrl(options.url);
+      const checked = await this.checkDestination(options.url);
       if (!checked.ok) return {status:"BLOCKED",message:checked.reason};
-      const response = await safeFetch(checked.url.toString());
+      const response = await this.safeFetch(checked.url.toString());
       if (!response.ok) return {status:"ERROR",message:"Fetch returned HTTP " + response.status};
       const contentType = response.headers.get("content-type") ?? "application/octet-stream";
       const filename = cleanFilename(options.filename ?? new URL(checked.url).pathname.split("/").pop() ?? "download");

@@ -1,4 +1,4 @@
-import { BrowserScopeError, type BrowserToolRegistry } from "./tool-registry.ts";
+import { BrowserInputError, BrowserScopeError, type BrowserToolRegistry } from "./tool-registry.ts";
 import { BrowserProviderError } from "../providers/contract.ts";
 import { BrowserActionTimeoutError } from "../providers/runtime.ts";
 
@@ -135,6 +135,7 @@ export class BrowserMcpHttpTransport {
       }
       return json({jsonrpc:"2.0",id:rpc.id??null,result});
     } catch(error) {
+      if(error instanceof BrowserInputError) return rpcError(rpc.id??null,-32602,error.message);
       if(error instanceof BrowserScopeError) return rpcError(rpc.id??null,-32003,`Permission denied: ${error.tool} requires the ${error.scope} scope.`);
       if(rpc.method==="tools/call") {
         // Provider and timeout errors have deliberately sanitized messages. Do not echo arbitrary
