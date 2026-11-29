@@ -16,6 +16,7 @@ import { EngineError, HostEngine } from "./engine.ts";
 import { SERVER_VERSION, handleHttp, type EngineBackend } from "./mcp.ts";
 import { buildProvider, type AuthEnv } from "./auth.ts";
 import { runSourceCheck, sharedRegistry } from "./source.ts";
+import { runVerifyClaim } from "./claim.ts";
 import { policyDigest, policyFromEnv } from "./resilience.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { GATE_VERSION } from "./gate.ts";
@@ -101,6 +102,8 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
+			// Public web only: no Tor overlay for claim checks offered to everyone.
+			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
 		};
 	}
 

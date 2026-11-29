@@ -5,6 +5,7 @@ This project is in pre-release development. Entries summarize notable changes; t
 ## Unreleased — 0.4.0.dev0
 
 ### Added
+- `rigorx_verify_claim` (2026-11-29): checks one claim against its source for anyone, no run needed. RIGOR-X fetches the page itself (same guarded path as `rigorx_check_source`) and answers VERIFIED only when the page text contains the quoted passage word for word; otherwise NOT_VERIFIED with the reason (unreachable, refused, passage not on the page with how close it came, not a text page, or text near the passage addressing an AI). VERIFIED is stated as "the source contains this passage", not as proof of the claim. In MCP Apps hosts (Claude, ChatGPT, VS Code ...) the result is an interactive card (`ui://aetherica/verify-claim`): verdict, the claim beside the passage in context, source, and buttons to open the page with the passage highlighted (URL text fragment), ask the assistant to show it in its own browser, or check again. One fetch of the daily source-check budget, reserved before fetching; nothing stored.
 - Aetherica account: sign-in with Google, GitHub or ChatGPT into one account (registry in Cloudflare D1 storing only provider subjects and timestamps), sign-in methods managed on `/account`, provider choice on the consent, account and approval pages.
 - Deterministic 11-stage pipeline controller, typed artifacts, verification gates, bounded re-entry and durable SQLite event/snapshot storage.
 - Registry validation/resolution, adaptive reasoning controls, transparent adaptive intensity and analysis-mode profiles.

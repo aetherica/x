@@ -263,3 +263,39 @@ t("migrations: concurrent runs apply once; the server refuses missing, changed o
 	await d.pool.query(`INSERT INTO ${SCHEMA}.schema_migrations(version, name, checksum) VALUES(99, 'future', repeat('a', 64))`);
 	await assert.rejects(assertSchema(d.pool), /newer than this release/);
 });
+
+t("a version conflict while loading the snapshot is retried, not reported as storage being unavailable", async () => {
+	// Another writer commits between reading the row's version and reading its snapshot. Before the
+	// 2026-11-29 fix this surfaced as STORAGE_UNAVAILABLE and lost the operation; about one in twelve
+	// runs of the eight-writer test above hit it.
+	const d = await db();
+	const other = ownerStore(d.pool);
+	await op(other, "google:erin", "start_run", task("seed")); // a write, so the row exists
+	let races = 0;
+	const a = ownerStore(d.pool, {
+		maxAttempts: 3,
+		hooks: { beforeLoad: async () => { if (races++ === 0) await op(other, "google:erin", "start_run", task("winner")); } },
+	});
+	const mine = await op(a, "google:erin", "start_run", task("mine"));
+	assert.equal(mine.ok, true, JSON.stringify(mine));
+	assert.ok(races >= 2, `the load was retried (${races} attempts)`);
+	const runs = (await op(ownerStore(d.pool), "google:erin", "list_runs")).result.runs;
+	assert.equal(runs.length, 3, "the seed, the other writer's run and mine are all stored");
+	a.close(); other.close();
+});
+
+t("a load conflict that never clears ends as STORAGE_CONFLICT, not STORAGE_UNAVAILABLE", async () => {
+	const d = await db();
+	const other = ownerStore(d.pool);
+	await op(other, "google:frank", "start_run", task("seed"));
+	let races = 0;
+	const a = ownerStore(d.pool, {
+		maxAttempts: 3,
+		hooks: { beforeLoad: async () => { races++; await op(other, "google:frank", "start_run", task(`w${races}`)); } },
+	});
+	const mine = await op(a, "google:frank", "start_run", task("mine"));
+	assert.equal(mine.ok, false);
+	assert.equal(mine.code, "STORAGE_CONFLICT");
+	assert.equal(races, 3, "every attempt was used");
+	a.close(); other.close();
+});

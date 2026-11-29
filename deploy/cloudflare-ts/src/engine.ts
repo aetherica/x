@@ -75,7 +75,7 @@ export const DEFAULT_LIMITS: QuotaLimits = { callsPerDay: 2_000, runsPerDay: 100
  */
 export const METERED_OPERATIONS: ReadonlySet<string> = new Set([
 	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "reenter", "cancel_run",
-	"compute", "evidence_for_check", "memory_topic", "memory_write", "request_approval",
+	"compute", "evidence_for_check", "reserve_fetch", "memory_topic", "memory_write", "request_approval",
 ]);
 /**
  * Reads and deletes are never refused by the daily quota (the user can always look and free
@@ -773,7 +773,8 @@ export class HostEngine {
 		const used = this.store.usage(owner, day);
 		const l = this.limits;
 		if (used.calls >= l.callsPerDay) throw quota(`Daily limit of ${l.callsPerDay} tool calls reached; it resets at ${reset}`);
-		if (operation === "evidence_for_check" && this.store.aux) {
+		// reserve_fetch is the same reservation for rigorx_verify_claim, which has no run or evidence record.
+		if ((operation === "evidence_for_check" || operation === "reserve_fetch") && this.store.aux) {
 			if (this.store.aux.extra(owner, day, "fetch") >= l.fetchesPerDay) throw quota(`Daily limit of ${l.fetchesPerDay} source checks reached; it resets at ${reset}`);
 		}
 		if (operation === "start_run") {
@@ -786,7 +787,7 @@ export class HostEngine {
 		this.burstCount(owner, ms);
 		const keepFrom = utcDay(new Date(ms - USAGE_RETENTION_DAYS * 86_400_000));
 		this.store.addUsage(owner, day, 1, operation === "start_run" ? 1 : 0, keepFrom);
-		if (operation === "evidence_for_check") this.store.aux?.addExtra(owner, day, "fetch", keepFrom);
+		if (operation === "evidence_for_check" || operation === "reserve_fetch") this.store.aux?.addExtra(owner, day, "fetch", keepFrom);
 	}
 
 	/** Count one call in the owner's 60-second window, or refuse it (in memory, best effort). */
@@ -1161,7 +1162,7 @@ function v1View(snapshot: JsonObject, meta: JsonObject): JsonObject {
 
 export const RUN_OPERATIONS = new Set([
 	"start_run", "get_run", "submit_stage", "record_evidence", "report_action", "verify", "reenter", "cancel_run", "delete_run",
-	"list_runs", "usage", "profile", "compute", "evidence_for_check", "record_source_check",
+	"list_runs", "usage", "profile", "compute", "evidence_for_check", "record_source_check", "reserve_fetch",
 	"memory_topic", "memory_write", "memory_recall", "memory_delete", "assess_sources",
 	"delete_account_data", "request_approval", "approval_view", "approval_decide",
 ]);
@@ -1210,6 +1211,7 @@ export function dispatch(engine: HostEngine, ownerId: string, operation: string,
 				case "profile": return engine.profile(ownerId);
 				case "compute": return engine.computeOp(ownerId, a);
 				case "evidence_for_check": return engine.evidenceForCheck(ownerId, a);
+				case "reserve_fetch": return { reserved: true }; // metering (one fetch of the daily budget) happens in meter()
 				case "record_source_check": return engine.recordSourceCheck(ownerId, a);
 				case "memory_topic": return engine.memoryTopic(ownerId, a);
 				case "memory_write": return engine.memoryWrite(ownerId, a);

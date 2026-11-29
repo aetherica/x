@@ -34,9 +34,11 @@ jobs:
       - name: Run migration twice (idempotency) on disposable Postgres
         env:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/rigorx
+          # The disposable service container has no TLS; plain connections are allowed only to
+          # localhost outside production (deploy/node/pg-config.ts). Staging below keeps verify-full.
+          DATABASE_SSL: disable
           STORAGE: postgres
           NODE_ENV: test
-          DATABASE_SSL: disable
         run: |
           node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
           node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts

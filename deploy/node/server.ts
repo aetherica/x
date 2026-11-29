@@ -111,7 +111,6 @@ async function openStorage(config: NodeConfig, hooks?: PgOwnerOptions["hooks"]):
 	}
 	const pool = new pg.Pool(s.db.pool);
 	pool.on("error", (e) => log("rigorx_error", { where: "pg_pool", error: e.message })); // idle-client errors must not crash the process
-	pool.on("connect", (client) => { client.query("SET statement_timeout = 15000").catch(() => {}); });
 	try {
 		await assertSchema(pool);
 	} catch (e) {
@@ -257,7 +256,8 @@ async function main(): Promise<void> {
 		}
 		const code = (e as { code?: string }).code;
 		const hint = storageErrorHint(e);
-		console.error(JSON.stringify({ evt: "rigorx_error", where: "storage", error: e instanceof Error ? e.message : String(e), ...(code ? { code } : {}), ...(hint ? { hint } : {}) }));
+		const ca = config.storage.kind === "postgres" ? { ca: config.storage.db.summary.ca } : {}; // which trust store verified (or failed to verify) the database
+		console.error(JSON.stringify({ evt: "rigorx_error", where: "storage", error: e instanceof Error ? e.message : String(e), ...(code ? { code } : {}), ...ca, ...(hint ? { hint } : {}) }));
 		process.exit(1);
 	}
 	let signals = 0;
