@@ -2,10 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/*.ts": {
-      "includeFiles": [
-        "deploy/cloudflare-ts/public/**",
-        "deploy/cloudflare-ts/migrations/accounts/**"
-      ],
+      "includeFiles": "deploy/cloudflare-ts/{public,migrations/accounts}/**",
       "maxDuration": 60
     }
   },
