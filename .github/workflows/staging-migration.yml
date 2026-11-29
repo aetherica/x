@@ -36,6 +36,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/rigorx
           STORAGE: postgres
           NODE_ENV: test
+          DATABASE_SSL: disable
         run: |
           node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
           node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
