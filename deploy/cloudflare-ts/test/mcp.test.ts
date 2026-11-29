@@ -13,7 +13,7 @@ test("initialize negotiates a supported version and advertises tools", async () 
 	const b = localBackend();
 	const r = await handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, b, null);
 	assert.equal((r!.result as any).protocolVersion, "2025-06-18");
-	assert.deepEqual((r!.result as any).capabilities, { tools: { listChanged: false } });
+	assert.deepEqual((r!.result as any).capabilities, { tools: { listChanged: false }, resources: { listChanged: false } });
 	const latest = await handleMessage({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2099-01-01" } }, b, null);
 	assert.equal((latest!.result as any).protocolVersion, "2025-11-25");
 });
@@ -32,7 +32,7 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 	assert.deepEqual(tools.map((t) => t.name), [
 		"rigorx_route", "rigorx_resolve_commands", "rigorx_start_run", "rigorx_get_run", "rigorx_submit_stage",
 		"rigorx_record_evidence", "rigorx_report_action", "rigorx_verify", "rigorx_reenter", "rigorx_cancel_run",
-		"rigorx_list_runs", "rigorx_compute", "rigorx_check_source", "rigorx_assess_sources",
+		"rigorx_list_runs", "rigorx_compute", "rigorx_check_source", "rigorx_verify_claim", "rigorx_assess_sources",
 		"rigorx_memory_topic", "rigorx_memory_write", "rigorx_memory_recall", "rigorx_request_approval", "rigorx_profile",
 	]);
 	for (const t of tools) {
@@ -40,11 +40,11 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		assert.doesNotMatch(t.description, /humou?r/i, t.name);
 	}
 	assert.deepEqual(tools.map((t) => t.name), TOOLS.map((t) => t.name));
-	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_profile"]);
+	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_profile"]);
 	const destructive = new Set(["rigorx_cancel_run"]);
 	for (const t of tools) {
 		assert.ok(t.title && t.description, t.name);
-		assert.equal(t.annotations.openWorldHint, t.name === "rigorx_check_source", t.name); // only the source check fetches from the internet
+		assert.equal(t.annotations.openWorldHint, t.name === "rigorx_check_source" || t.name === "rigorx_verify_claim", t.name); // only the source checks fetch from the internet
 		assert.equal(t.annotations.readOnlyHint, readOnly.has(t.name));
 		if (!readOnly.has(t.name)) assert.equal(t.annotations.destructiveHint, destructive.has(t.name));
 		assert.equal(t.inputSchema.type, "object");
