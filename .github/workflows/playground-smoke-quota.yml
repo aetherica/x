@@ -9,6 +9,11 @@ on:
         type: boolean
         required: false
         default: false
+      check_quota:
+        description: "Run the Cloudflare and staging database guard (may wake the free Supabase project)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   issues: write
@@ -45,7 +50,7 @@ jobs:
           fi
   # Scheduled runs must not wake the free Supabase/Render services; run this check only on explicit manual dispatch.
   quota:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.check_quota == true
     runs-on: ubuntu-latest
     steps:
       - name: Validate Cloudflare, staging DB, and backup recipient without revealing values
