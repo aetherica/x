@@ -93,6 +93,10 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		return n;
 	})();
 	const ca = readCa(env.DATABASE_CA_CERT);
+	// PgBouncer (Neon's -pooler host and Supabase pooler hosts) rejects the statement_timeout
+	// startup parameter. Keep it on direct endpoints; pooled endpoints retain client query_timeout.
+	const pooled = /(?:^|[.-])pooler(?:[.-]|$)/i.test(host);
+	if (pooled) warnings.push("DATABASE_URL uses a pooled PgBouncer connection, which does not accept the statement_timeout startup option: only the client-side query_timeout applies. Use the unpooled/direct connection string for a server-side statement_timeout");
 	const pool: PoolConfig = {
 		host,
 		port,
@@ -105,7 +109,7 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		// Server-side statement limit (startup parameter) and client-side query limit.
 		// A connect-time `SET` is avoided: it races the first query and does not survive a
 		// transaction pooler's connection reuse.
-		statement_timeout: 15_000,
+		...(pooled ? {} : { statement_timeout: 15_000 }),
 		query_timeout: 20_000,
 		application_name: "aetherica-node",
 		// Full verification: certificate chain (against DATABASE_CA_CERT or the system store) and hostname.
