@@ -28,9 +28,14 @@ test("direct, session-pooled and transaction-pooled endpoints are accepted; TLS 
 	const pooled = parse({ DATABASE_URL: `postgres://neondb_owner:${PASSWORD}@ep-cool-name-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require` });
 	assert.equal(pooled.summary.endpoint, "transaction-pooled");
 	assert.equal(pooled.summary.port, 5432);
+	assert.equal(pooled.pool.statement_timeout, undefined); // PgBouncer rejects server startup parameters
+	assert.equal(pooled.pool.query_timeout, 20_000);
+	assert.match(pooled.warnings.join(" "), /PgBouncer.*statement_timeout.*client-side query_timeout/);
 	assert.equal((pooled.pool.ssl as { rejectUnauthorized: boolean }).rejectUnauthorized, true);
 	const session = parse({ DATABASE_URL: `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` });
 	assert.equal(session.summary.endpoint, "session-pooled");
+	assert.equal(session.pool.statement_timeout, undefined); // pooled PgBouncer connections reject startup options
+	assert.equal(session.pool.query_timeout, 20_000);
 	assert.equal((session.pool.ssl as { servername: string }).servername, "aws-0-ap-southeast-1.pooler.supabase.com");
 	const transaction = parse({ DATABASE_URL: `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres` });
 	assert.equal(transaction.summary.endpoint, "transaction-pooled");
