@@ -34,6 +34,8 @@ interface ProviderSpec {
 	/** OpenID Connect providers return an ID token; GitHub returns an access token for /user. */
 	oidc: boolean;
 	issuers?: readonly string[];
+	/** Fixed HTTPS JWKS endpoint published by the OIDC provider. */
+	jwksUrl?: string;
 	/** How the client secret is sent to the token endpoint. */
 	clientAuth: "post" | "basic";
 	extraAuthorizeParams?: Record<string, string>;
@@ -176,10 +178,9 @@ async function verifyIdTokenSignature(idToken: string, jwksUrl: string, fetcher:
 
 
 /**
- * Exchanges the authorization code and returns the provider's stable subject. OIDC ID tokens come
- * straight from the token endpoint over TLS in exchange for the client secret (OIDC Core 3.1.3.7), so
- * issuer, audience, expiry and nonce are checked and the signature is not; GitHub's numeric user ID
- * comes from its API with the access token just issued.
+ * Exchanges the authorization code and returns the provider's stable subject. OIDC ID-token
+ * signatures are verified against the provider's fixed JWKS endpoint before issuer/audience/expiry/
+ * nonce claims are trusted; GitHub's numeric user ID comes from its API with the access token just issued.
  */
 export async function exchangeCode(
 	env: ProviderEnv, id: ProviderId, o: { origin: string; code: string; verifier: string; nonce?: string },
