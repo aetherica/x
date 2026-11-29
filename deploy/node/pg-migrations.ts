@@ -3,10 +3,9 @@
 // migrations (same versions and checksums) and refuses to start otherwise (fail closed).
 //
 // Everything lives in the private schema rigorx_private: not exposed by Supabase's Data API (only
-// schemas listed in the API settings are), every privilege revoked from PUBLIC and from Supabase's
-// API roles (anon, authenticated, service_role) where they exist, and row-level security enabled
-// with no policies, so an API role that were ever granted access would still read nothing. Only the
-// role the server connects as (the schema owner) can read or write.
+// schemas listed in the API settings are), privileges revoked from PUBLIC and from Supabase's API
+// roles (anon, authenticated, service_role), and row-level security enabled. Neon staging adds an
+// explicit policy only for its dedicated x_staging_app role; PUBLIC and API roles remain revoked.
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
