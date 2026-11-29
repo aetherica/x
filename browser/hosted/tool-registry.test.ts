@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BROWSER_TOOLS, BrowserScopeError, BrowserToolRegistry } from "./tool-registry.ts";
+import { BROWSER_TOOLS, BrowserInputError, BrowserScopeError, BrowserToolRegistry, requiredScope } from "./tool-registry.ts";
 
 test("hosted registry advertises the complete browser action surface with safety annotations",()=>{
   const names=BROWSER_TOOLS.map(t=>t.name);
@@ -12,6 +12,20 @@ test("hosted registry advertises the complete browser action surface with safety
   ]) assert.ok(names.includes(name),name);
   assert.equal(BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_submit")?.annotations.destructiveHint,true);
   assert.equal(BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_close_session")?.annotations.destructiveHint,true);
+  const readOnly=new Set(["aetherica_browser_read","aetherica_browser_scrape","aetherica_browser_screenshot","aetherica_browser_fetch"]);
+  const idempotent=new Set(["aetherica_browser_read","aetherica_browser_scrape","aetherica_browser_screenshot"]);
+  const destructive=new Set(["aetherica_browser_submit","aetherica_browser_close_session"]);
+  for(const tool of BROWSER_TOOLS){
+    assert.equal(typeof tool.annotations.readOnlyHint,"boolean",tool.name);
+    assert.equal(typeof tool.annotations.destructiveHint,"boolean",tool.name);
+    assert.equal(typeof tool.annotations.idempotentHint,"boolean",tool.name);
+    assert.equal(typeof tool.annotations.openWorldHint,"boolean",tool.name);
+    assert.equal(tool.annotations.readOnlyHint,readOnly.has(tool.name),tool.name);
+    assert.equal(tool.annotations.destructiveHint,destructive.has(tool.name),tool.name);
+    assert.equal(tool.annotations.idempotentHint,idempotent.has(tool.name),tool.name);
+    assert.equal(tool.annotations.openWorldHint,true,tool.name);
+    assert.equal(tool.inputSchema.additionalProperties,false,tool.name);
+  }
 });
 
 test("registry refuses calls without authenticated owner context",async()=>{
@@ -67,5 +81,22 @@ test("browser tools require their operation scope before any browser work",async
   assert.equal(called,0);
   await registry.call({ownerId:"owner",scopes:["browser:read"]},"aetherica_browser_read",{session_id:"00000000-0000-4000-8000-000000000000"});
   assert.equal(called,1);
+  assert.equal(requiredScope("aetherica_browser_create_session"),"browser:write");
+  assert.equal(requiredScope("aetherica_browser_close_session"),"browser:write");
+  await assert.rejects(()=>registry.call({ownerId:"owner",scopes:["browser:read"]},"aetherica_browser_create_session",{}),(error:unknown)=>error instanceof BrowserScopeError);
+  await assert.rejects(()=>registry.call({ownerId:"owner",scopes:["browser:read"]},"aetherica_browser_close_session",{session_id:"00000000-0000-4000-8000-000000000000"}),(error:unknown)=>error instanceof BrowserScopeError);
   await assert.rejects(()=>registry.call({ownerId:"owner",scopes:["browser:read"]},"not_a_tool",{}),/Unknown browser tool/);
+});
+
+test("registry validates MCP arguments server-side before runtime calls",async()=>{
+  let called=0;
+  const runtime={write:async()=>{called++;return{status:"OK"};},navigate:async()=>{called++;return{status:"OK"};}};
+  const registry=new BrowserToolRegistry(runtime as any);
+  const context={ownerId:"owner",scopes:["browser:write"]};
+  const session_id="00000000-0000-4000-8000-000000000000";
+  await assert.rejects(()=>registry.call(context,"aetherica_browser_write",{session_id,selector:"input",text:"x".repeat(20_001)}),(error:unknown)=>error instanceof BrowserInputError);
+  await assert.rejects(()=>registry.call(context,"aetherica_browser_write",{session_id:"not-a-uuid",selector:"input",text:"x"}),(error:unknown)=>error instanceof BrowserInputError);
+  await assert.rejects(()=>registry.call(context,"aetherica_browser_navigate",{session_id,url:"https://example.com",timeout_ms:999}),(error:unknown)=>error instanceof BrowserInputError);
+  await assert.rejects(()=>registry.call(context,"aetherica_browser_write",{session_id,selector:"input",text:"x",ownerId:"attacker"}),(error:unknown)=>error instanceof BrowserInputError);
+  assert.equal(called,0);
 });
