@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
+    inputs:
+      include_staging:
+        description: "Wake and probe the free Render staging service (opt-in; it sleeps when idle)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   issues: write
@@ -16,7 +22,9 @@ jobs:
           STAGING: https://x-8xah.onrender.com
         run: |
           set -euo pipefail
-          for base in "$PROD" "$STAGING"; do
+          targets=("$PROD")
+          if [ "${{ inputs.include_staging }}" = "true" ]; then targets+=("$STAGING"); fi
+          for base in "${targets[@]}"; do
             for path in /health /version /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp; do
               code="$(curl -sS --max-time 30 -o /tmp/response -w '%{http_code}' "$base$path")"
               echo "$base$path => $code"; test "$code" -ge 200 && test "$code" -lt 400
@@ -35,7 +43,9 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue."
           fi
+  # Scheduled runs must not wake the free Supabase/Render services; run this check only on explicit manual dispatch.
   quota:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Validate Cloudflare, staging DB, and backup recipient without revealing values
