@@ -2,27 +2,59 @@
 // real pg client and a minimal PostgreSQL-speaking TLS endpoint with throwaway certificates.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { DatabaseConfigError, parseDatabaseSettings, storageErrorHint } from "../pg-config.ts";
+import { DatabaseConfigError, endpointKind, isTransactionPooledEndpoint, parseDatabaseSettings, storageErrorHint } from "../pg-config.ts";
 import { ConfigError, loadConfig } from "../config.ts";
 
 const PASSWORD = "s3cret-passw0rd-never-printed";
 const parse = (env: Record<string, string>, production = false) => parseDatabaseSettings(env as NodeJS.ProcessEnv, production);
 
-test("session pooler only: port 6543 (transaction pooler) is refused", () => {
-	assert.throws(() => parse({ DATABASE_URL: `postgres://u:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres` }), /port 6543/);
-	const ok = parse({ DATABASE_URL: `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` });
-	assert.equal(ok.summary.port, 5432);
-	assert.equal(ok.summary.tls, "verify-full");
-	assert.equal((ok.pool.ssl as { rejectUnauthorized: boolean }).rejectUnauthorized, true);
-	assert.equal((ok.pool.ssl as { servername: string }).servername, "aws-0-ap-southeast-1.pooler.supabase.com");
-	assert.equal(JSON.stringify(ok.summary).includes(PASSWORD), false);
+test("direct, session-pooled and transaction-pooled endpoints are accepted; TLS stays full-verify", () => {
+	const direct = parse({ DATABASE_URL: `postgres://neondb_owner:${PASSWORD}@ep-cool-name-123456.us-east-2.aws.neon.tech/neondb?sslmode=require` });
+	assert.equal(direct.summary.endpoint, "direct");
+	assert.equal(direct.summary.tls, "verify-full");
+	assert.equal((direct.pool.ssl as { rejectUnauthorized: boolean }).rejectUnauthorized, true);
+	assert.equal((direct.pool.ssl as { servername: string }).servername, "ep-cool-name-123456.us-east-2.aws.neon.tech");
+	assert.equal(direct.pool.statement_timeout, 15_000);
+	assert.equal(direct.pool.query_timeout, 20_000);
+	assert.equal(JSON.stringify(direct.summary).includes(PASSWORD), false);
+	const pooled = parse({ DATABASE_URL: `postgres://neondb_owner:${PASSWORD}@ep-cool-name-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require` });
+	assert.equal(pooled.summary.endpoint, "transaction-pooled");
+	assert.equal(pooled.summary.port, 5432);
+	assert.equal((pooled.pool.ssl as { rejectUnauthorized: boolean }).rejectUnauthorized, true);
+	const session = parse({ DATABASE_URL: `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` });
+	assert.equal(session.summary.endpoint, "session-pooled");
+	assert.equal((session.pool.ssl as { servername: string }).servername, "aws-0-ap-southeast-1.pooler.supabase.com");
+	const transaction = parse({ DATABASE_URL: `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres` });
+	assert.equal(transaction.summary.endpoint, "transaction-pooled");
+});
+
+test("only transaction-pooled endpoints are refused for migrations", () => {
+	assert.equal(isTransactionPooledEndpoint("ep-cool-name-123456-pooler.us-east-2.aws.neon.tech", 5432), true);
+	assert.equal(isTransactionPooledEndpoint("ep-cool-name-123456.us-east-2.aws.neon.tech", 5432), false);
+	assert.equal(isTransactionPooledEndpoint("aws-0-ap-southeast-1.pooler.supabase.com", 5432), false);
+	assert.equal(isTransactionPooledEndpoint("aws-0-ap-southeast-1.pooler.supabase.com", 6543), true);
+	assert.equal(endpointKind("db.ref.supabase.co", 5432), "direct");
+	assert.equal(endpointKind("aws-0-ap-southeast-1.pooler.supabase.com", 5432), "session-pooled");
+});
+
+test("the migration command refuses a transaction-pooled endpoint before connecting", () => {
+	const root = fileURLToPath(new URL("../../../", import.meta.url));
+	const r = spawnSync(process.execPath, ["--import", "./deploy/node/register.mjs", "--experimental-strip-types", "--disable-warning=ExperimentalWarning", "deploy/node/migrate.ts"], {
+		cwd: root,
+		env: { PATH: process.env.PATH ?? "", STORAGE: "postgres", DATABASE_URL: `postgres://u:${PASSWORD}@ep-cool-name-123456-pooler.us-east-2.aws.neon.tech/x` },
+		encoding: "utf8",
+	});
+	assert.equal(r.status, 78);
+	assert.match(r.stderr, /transaction-pooled endpoint/);
+	assert.equal(r.stderr.includes(PASSWORD), false);
 });
 
 test("TLS can be disabled only for localhost outside production; sslmode values are checked", () => {
@@ -31,6 +63,7 @@ test("TLS can be disabled only for localhost outside production; sslmode values 
 	assert.throws(() => parse({ DATABASE_URL: `postgres://u:${PASSWORD}@127.0.0.1:5432/x`, DATABASE_SSL: "disable" }, true), /only for a localhost/);
 	assert.equal(parse({ DATABASE_URL: `postgres://u:${PASSWORD}@127.0.0.1:5432/x`, DATABASE_SSL: "disable" }).pool.ssl, false);
 	assert.throws(() => parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com/x?sslmode=prefer` }), /sslmode/);
+	assert.throws(() => parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com/x?sslmode=no-verify` }), /sslmode/);
 	assert.throws(() => parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com/x`, DATABASE_SSL: "allow" }), /DATABASE_SSL/);
 });
 
@@ -54,7 +87,6 @@ test("copied placeholders and wrapped values get an instruction, never an echo o
 		[`DATABASE_URL=postgresql://u:${PASSWORD}@h.example.com:5432/x`, /bare connection string/],
 		[`"postgresql://u:${PASSWORD}@h.example.com:5432/x"`, /bare connection string/],
 		[`postgresql://u:pa/ss${PASSWORD}@h.example.com:5432/x`, /percent-encoded|host contains characters/],
-		[`postgresql://u:${PASSWORD}@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres`, /Session pooler string, port 5432/],
 	];
 	for (const [url, pattern] of cases) {
 		try {
@@ -70,12 +102,12 @@ test("copied placeholders and wrapped values get an instruction, never an echo o
 
 test("startup storage failures map to a concrete instruction", () => {
 	const hint = (e: object) => storageErrorHint(e) ?? "";
-	assert.match(hint({ code: "ENETUNREACH", message: "connect ENETUNREACH 2406:da18:1691:a200:0:45e7:13db:5b54:5432 - Local (:::0)" }), /IPv6.*Session pooler/);
+	assert.match(hint({ code: "ENETUNREACH", message: "connect ENETUNREACH 2406:da18:1691:a200:0:45e7:13db:5b54:5432 - Local (:::0)" }), /IPv6.*pooled endpoint/);
 	assert.match(hint({ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND aws-%E2%80%A6-ap-southeast-1.pooler.supabase.com" }), /host name does not exist/);
-	assert.match(hint({ code: "XX000", message: "Tenant or user not found" }), /aws-0-ap-southeast-1 or aws-1-ap-southeast-1/);
+	assert.match(hint({ code: "XX000", message: "Tenant or user not found" }), /connection pooler does not know/);
 	assert.match(hint({ code: "28P01", message: "password authentication failed for user \"postgres\"" }), /Wrong database password/);
 	assert.match(hint({ code: "SELF_SIGNED_CERT_IN_CHAIN", message: "self-signed certificate in certificate chain" }), /DATABASE_CA_CERT/);
-	assert.match(hint({ code: "ECONNREFUSED", message: "connect ECONNREFUSED" }), /port is 5432/);
+	assert.match(hint({ code: "ECONNREFUSED", message: "connect ECONNREFUSED" }), /5432/);
 	assert.equal(storageErrorHint(new Error("something else")), null);
 	for (const h of [hint({ code: "ENETUNREACH", message: "connect ENETUNREACH 2406::1" }), hint({ message: "Tenant or user not found" })]) assert.equal(h.includes("\u2026"), false); // no placeholders in hints
 });
@@ -94,7 +126,9 @@ test("server config: STORAGE=postgres needs a strong OWNER_KEY_SECRET; secrets s
 	assert.throws(() => loadConfig({ ...base, OWNER_KEY_SECRET: "short" }), /at least 32/);
 	const secret = "x".repeat(40);
 	assert.throws(() => loadConfig({ ...base, OWNER_KEY_SECRET: secret, OWNER_KEY_SECRET_PREVIOUS: secret }), /must differ/);
-	assert.throws(() => loadConfig({ ...base, OWNER_KEY_SECRET: secret, DATABASE_URL: `postgres://u:${PASSWORD}@h.example.com:6543/x`, DATABASE_SSL: "verify-full" }), (e: unknown) => e instanceof ConfigError && /6543/.test((e as Error).message));
+	const pooled = loadConfig({ ...base, OWNER_KEY_SECRET: secret, DATABASE_URL: `postgres://u:${PASSWORD}@ep-cool-name-123456-pooler.us-east-2.aws.neon.tech/x`, DATABASE_SSL: "verify-full" });
+	assert.equal(pooled.storage.kind, "postgres");
+	if (pooled.storage.kind === "postgres") assert.equal(pooled.storage.db.summary.endpoint, "transaction-pooled");
 	const c = loadConfig({ ...base, OWNER_KEY_SECRET: secret });
 	assert.equal(c.storage.kind, "postgres");
 	assert.deepEqual(Object.keys(c.appVars).filter((k) => /DATABASE|OWNER_KEY/.test(k)), []); // never handed to the application

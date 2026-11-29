@@ -3,7 +3,7 @@
 // Usage: node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
 // Exit codes: 0 done (or nothing to do), 78 configuration or schema refusal, 1 other failure.
 import pg from "pg";
-import { DatabaseConfigError, parseDatabaseSettings } from "./pg-config.ts";
+import { DatabaseConfigError, isTransactionPooledEndpoint, parseDatabaseSettings } from "./pg-config.ts";
 import { LATEST_VERSION, SchemaError, migrate } from "./pg-migrations.ts";
 
 async function main(): Promise<number> {
@@ -18,6 +18,16 @@ async function main(): Promise<number> {
 		throw e;
 	}
 	for (const w of settings.warnings) console.error(JSON.stringify({ evt: "rigorx_migrate", warning: w }));
+	const host = String(settings.pool.host ?? "");
+	const port = Number(settings.pool.port ?? 5432);
+	if (isTransactionPooledEndpoint(host, port)) {
+		console.error(JSON.stringify({
+			evt: "rigorx_migrate",
+			ok: false,
+			error: "DATABASE_URL uses a transaction-pooled endpoint, which does not preserve the session-level advisory lock migrations take. Run this command against the provider's direct endpoint (Neon: host without -pooler; Supabase: db.<ref>.supabase.co or the session pooler on port 5432); the server itself can use the pooled endpoint.",
+		}));
+		return 78;
+	}
 	const pool = new pg.Pool({ ...settings.pool, max: 1 });
 	try {
 		const applied = await migrate(pool);
