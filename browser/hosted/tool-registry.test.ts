@@ -92,7 +92,7 @@ test("registry validates MCP arguments server-side before runtime calls",async()
   let called=0;
   const runtime={write:async()=>{called++;return{status:"OK"};},navigate:async()=>{called++;return{status:"OK"};}};
   const registry=new BrowserToolRegistry(runtime as any);
-  const context={ownerId:"owner",scopes:["browser:write"]};
+  const context={ownerId:"owner",scopes:["browser:write","browser:read"]};
   const session_id="00000000-0000-4000-8000-000000000000";
   await assert.rejects(()=>registry.call(context,"aetherica_browser_write",{session_id,selector:"input",text:"x".repeat(20_001)}),(error:unknown)=>error instanceof BrowserInputError);
   await assert.rejects(()=>registry.call(context,"aetherica_browser_write",{session_id:"not-a-uuid",selector:"input",text:"x"}),(error:unknown)=>error instanceof BrowserInputError);
