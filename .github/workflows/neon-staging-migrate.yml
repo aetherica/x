@@ -1,0 +1,37 @@
+name: Neon Staging Migration
+
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "deploy/node/**"
+      - ".github/workflows/neon-staging-migrate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neon-staging-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: staging-migrations
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: staging
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+      - name: Install PostgreSQL runtime dependency
+        run: npm ci --no-audit --no-fund --prefix deploy/node
+      - name: Apply versioned migrations to Neon staging only
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          DATABASE_CA_CERT: ${{ secrets.STAGING_DATABASE_CA_CERT }}
+          STORAGE: postgres
+          NODE_ENV: production
+        run: node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
