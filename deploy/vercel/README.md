@@ -83,9 +83,11 @@ These are Vercel settings, not repository files. No settings were changed here.
    to Vercel Authentication. An MCP client cannot complete OAuth or reach `/mcp` until the project
    either disables Vercel Authentication for previews or supplies a Protection Bypass for Automation
    secret to the client. This is independent of the adapter.
-2. **Root Directory.** The project must use the repository root. If the Root Directory is
-   `deploy/node` or `deploy/x-front`, Vercel ignores this root `vercel.json` and root
-   `package.json`.
+2. **Root Directory.** Project `x` currently reports `browser`, the standalone stdio browser MCP.
+   That directory has no `api/` or `vercel.json`, so the current preview is not this adapter. The
+   project must use the repository root, or a separate project must be rooted there. Do not use
+   `browser`, `deploy/node` or `deploy/x-front`: Vercel would ignore this root `vercel.json` and
+   root `package.json`.
 3. **Build Command.** The project must use the default build command. Vercel runs
    `npm run vercel-build` from the root `package.json`. A dashboard Build Command override would
    skip the bundle step.
