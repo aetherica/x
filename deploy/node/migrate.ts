@@ -24,7 +24,7 @@ async function main(): Promise<number> {
 		console.error(JSON.stringify({
 			evt: "rigorx_migrate",
 			ok: false,
-			error: "DATABASE_URL uses a transaction-pooled endpoint, which does not preserve the session-level advisory lock migrations take. Run this command against the provider's direct endpoint (Neon: host without -pooler; Supabase: db.<ref>.supabase.co or the session pooler on port 5432); the server itself can use the pooled endpoint.",
+			error: "DATABASE_URL uses a transaction-pooled endpoint, which does not preserve the session-level advisory lock migrations take. Run this command against the provider's direct endpoint (Neon: host without -pooler; Supabase: db.<ref>.supabase.co:5432 or the session pooler on port 5432); the server itself can use the pooled endpoint.",
 		}));
 		return 78;
 	}

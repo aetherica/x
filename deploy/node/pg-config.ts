@@ -9,10 +9,12 @@
 //     a public CA, so it can be omitted). Plain connections are allowed only to localhost outside
 //     production (local development and CI).
 //   - A URL sslmode never weakens verification: the ssl object below always sets
-//     rejectUnauthorized: true and the host name as servername.
+//     rejectUnauthorized: true and uses the host name as servername. An IP address is left without
+//     servername (RFC 6066 forbids IP SNI; pg verifies the certificate against the connection host).
 //   - The connection string is parsed into fields here and never logged; errors name variables only.
 import type { PoolConfig } from "pg";
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 
 export class DatabaseConfigError extends Error {}
 
@@ -24,6 +26,8 @@ export interface DatabaseSettings {
 }
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+/** A host name that routes through a connection pooler (Neon's -pooler, Supabase's .pooler.). */
+const POOLED_HOST = /(?:^|[.-])pooler(?:[.-]|$)/i;
 /** Neon's pooled (PgBouncer, transaction mode) host: ep-<id>-pooler.<region>.aws.neon.tech. */
 const NEON_POOLED_HOST = /-pooler\./i;
 /** Supabase's transaction-pooler port (its session pooler and every direct endpoint use 5432). */
@@ -32,7 +36,8 @@ const SUPABASE_TRANSACTION_POOLER_PORT = 6543;
 /**
  * True for endpoints that pool in transaction mode, where session-level state (such as a
  * session advisory lock) does not survive between statements. The runtime tolerates this;
- * the migration command does not.
+ * the migration command does not. Covers Neon's -pooler host, Supabase's shared pooler on 6543
+ * and Supabase's dedicated pooler (db.<ref>.supabase.co:6543).
  */
 export function isTransactionPooledEndpoint(host: string, port: number): boolean {
 	return port === SUPABASE_TRANSACTION_POOLER_PORT || NEON_POOLED_HOST.test(host);
@@ -41,7 +46,7 @@ export function isTransactionPooledEndpoint(host: string, port: number): boolean
 /** Observable endpoint kind for the startup log (never includes credentials). */
 export function endpointKind(host: string, port: number): "direct" | "session-pooled" | "transaction-pooled" {
 	if (isTransactionPooledEndpoint(host, port)) return "transaction-pooled";
-	if (/[.-]pooler\./i.test(host)) return "session-pooled";
+	if (POOLED_HOST.test(host)) return "session-pooled";
 	return "direct";
 }
 
@@ -93,9 +98,10 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		return n;
 	})();
 	const ca = readCa(env.DATABASE_CA_CERT);
-	// PgBouncer (Neon's -pooler host and Supabase pooler hosts) rejects the statement_timeout
-	// startup parameter. Keep it on direct endpoints; pooled endpoints retain client query_timeout.
-	const pooled = /(?:^|[.-])pooler(?:[.-]|$)/i.test(host);
+	// PgBouncer and Supavisor reject the statement_timeout startup parameter on pooled
+	// endpoints. Keep it on direct endpoints; pooled endpoints retain client query_timeout.
+	const endpoint = endpointKind(host, port);
+	const pooled = endpoint !== "direct";
 	if (pooled) warnings.push("DATABASE_URL uses a pooled PgBouncer connection, which does not accept the statement_timeout startup option: only the client-side query_timeout applies. Use the unpooled/direct connection string for a server-side statement_timeout");
 	const pool: PoolConfig = {
 		host,
@@ -113,7 +119,8 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		query_timeout: 20_000,
 		application_name: "aetherica-node",
 		// Full verification: certificate chain (against DATABASE_CA_CERT or the system store) and hostname.
-		ssl: disable ? false : { rejectUnauthorized: true, servername: host, ...(ca ? { ca } : {}) },
+		// An IP address must not be sent as SNI (RFC 6066); pg then verifies the certificate against host.
+		ssl: disable ? false : { rejectUnauthorized: true, ...(ca ? { ca } : {}), ...(isIP(host.replace(/^\[|\]$/g, "")) ? {} : { servername: host }) },
 	};
 	return {
 		pool,
@@ -121,7 +128,7 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 			host, port,
 			tls: disable ? "disabled" : "verify-full",
 			pool_max: max,
-			endpoint: endpointKind(host, port),
+			endpoint,
 		},
 		warnings,
 	};
@@ -144,7 +151,7 @@ export function storageErrorHint(e: unknown): string | null {
 	if (/password authentication failed/i.test(message)) return "Wrong database password. Put the current password in DATABASE_URL (reset it in the provider's dashboard if unknown; letters and digits avoid encoding problems).";
 	if (/certificate|self[- ]signed|unable to verify|UNABLE_TO_GET_ISSUER|CERT_/i.test(message + code)) return "TLS verification failed. Set DATABASE_CA_CERT to the provider's CA certificate as PEM text when the provider uses a private CA (Supabase: Database Settings -> SSL Configuration). Neon uses a publicly trusted CA, so no CA is normally needed.";
 	if (/does not support SSL/i.test(message)) return "The database refused TLS. Use the provider's TLS endpoint (direct or pooled) and keep certificate and hostname verification on; plain connections are allowed only to localhost outside production.";
-	if (code === "ECONNREFUSED") return "Connection refused. Check the host and the port (5432 for direct and pooled PostgreSQL endpoints).";
+	if (code === "ECONNREFUSED") return "Connection refused. Check the host and the port (5432 for direct and session-pooled endpoints, 6543 for a transaction pooler).";
 	if (code === "ETIMEDOUT" || /timeout/i.test(message)) return "The database did not answer in time. Check the host and port 5432, that the project is running (Supabase free projects pause after 7 days without activity; Neon free projects scale to zero and need a moment to wake), and that DATABASE_URL uses an endpoint this host can reach.";
 	return null;
 }

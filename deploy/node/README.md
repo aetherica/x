@@ -148,17 +148,20 @@ snapshot, so this design suits staging and small accounts, not large ones.
   `ep-<id>.<region>.aws.neon.tech`; the pooled host adds `-pooler` before the region
   (`ep-<id>-pooler.<region>.aws.neon.tech`). Both use port 5432. Use the direct string for
   migrations and the pooled string for the server.
-- **Supabase:** the direct host is `db.<ref>.supabase.co`; the session pooler is
-  `aws-<n>-<region>.pooler.supabase.com:5432`; the transaction pooler is the same host on port
-  6543. Use the direct host or the session pooler for migrations.
+- **Supabase:** the direct host is `db.<ref>.supabase.co` on port 5432; the shared session pooler
+  is `aws-<n>-<region>.pooler.supabase.com:5432`; the shared transaction pooler is the same host
+  on port 6543, and the dedicated transaction pooler is `db.<ref>.supabase.co:6543`. Use the
+  direct host or the session pooler for migrations.
 - **IPv6:** Supabase's free-plan direct host is IPv6-only. The startup log warns; use the pooled
   endpoint from an IPv4-only host. Neon's direct and pooled endpoints are reachable over IPv4.
 
 **TLS** (`pg-config.ts`):
 
 - Mandatory, with certificate chain and host name verification (`rejectUnauthorized: true`,
-  `servername` set to the host). A URL `sslmode` never weakens this: `require`, `verify-ca` and
-  `verify-full` all end up fully verified, and `prefer`, `allow` and `no-verify` are refused.
+  `servername` set to the host for a DNS name). An IP literal is left without `servername` (RFC
+  6066 forbids IP SNI), and the driver verifies the certificate against the connection host. A
+  URL `sslmode` never weakens this: `require`, `verify-ca` and `verify-full` all end up fully
+  verified, and `prefer`, `allow` and `no-verify` are refused.
 - `DATABASE_CA_CERT` supplies the provider's CA as PEM text (or a readable file path) when it is
   not publicly trusted. Supabase uses its own CA (Database Settings -> SSL Configuration). Neon
   uses a publicly trusted CA, so leave `DATABASE_CA_CERT` unset there.
@@ -167,7 +170,12 @@ snapshot, so this design suits staging and small accounts, not large ones.
 **Pool and timeouts:**
 
 - `DATABASE_POOL_MAX` (default 5, maximum 20).
-- `statement_timeout` 15 s on direct endpoints (sent as a connection startup parameter). PgBouncer pooled endpoints (Neon's `-pooler` host and Supabase pooler hosts) reject startup options, so they omit the server-side setting and rely on `query_timeout` 20 s (client side). Use the direct endpoint when a server-side statement timeout is required. There is no connect-time `SET`, which would race the first query and is lost when a transaction pooler reuses a server connection.
+- `statement_timeout` 15 s on direct endpoints (sent as a connection startup parameter). Pooled
+  endpoints (Neon's `-pooler` host, Supabase's shared pooler on 5432/6543, and Supabase's
+  dedicated pooler `db.<ref>.supabase.co:6543`) reject that startup option, so they omit the
+  server-side setting and rely on `query_timeout` 20 s (client side). Use the direct endpoint when
+  a server-side statement timeout is required. There is no connect-time `SET`, which would race
+  the first query and is lost when a transaction pooler reuses a server connection.
 - The pool closes on shutdown after in-flight requests finish.
 
 **Secrets:** `DATABASE_URL` and the owner key secrets are never logged or passed to the
