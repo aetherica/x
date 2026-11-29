@@ -1,5 +1,6 @@
 import type { BrowserEngine, BrowserResult, OpenOptions, ReadOptions, ClickOptions, TypeOptions, SubmitOptions, ScreenshotOptions, DownloadOptions } from "../core/types.ts";
 import { BrowserSessionManager, type PublicSessionHandle } from "../sessions/manager.ts";
+import { approvalFailureMessage, SubmitApprovalRegistry, type SubmitApprovalTicket } from "../core/approval.ts";
 
 export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
 
@@ -33,13 +34,15 @@ export class BrowserRuntime {
   private readonly sessions: BrowserSessionManager;
   private readonly engineFactory: BrowserEngineFactory | null;
   private readonly actionTimeoutMs: number;
+  private readonly approvals: SubmitApprovalRegistry;
   private readonly engines = new Map<string,BrowserEngine>();
   private readonly queues = new Map<string,Promise<unknown>>();
 
-  constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory, options: { actionTimeoutMs?: number } = {}) {
+  constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory, options: { actionTimeoutMs?: number; approvals?: SubmitApprovalRegistry } = {}) {
     this.sessions = sessions;
     this.engineFactory = engineFactory ?? null;
     this.actionTimeoutMs = Math.max(1_000, Math.min(options.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS, 120_000));
+    this.approvals = options.approvals ?? new SubmitApprovalRegistry();
   }
 
   /** Load Playwright only on first actual browser-session creation/action, not service startup. */
@@ -79,8 +82,17 @@ export class BrowserRuntime {
   type(ownerId:string,sessionId:string,options:TypeOptions):Promise<BrowserResult> {
     return this.write(ownerId,sessionId,options);
   }
+  async requestSubmitApproval(ownerId:string,sessionId:string,selector="form"):Promise<SubmitApprovalTicket> {
+    // Ownership and expiry are checked before an approval can be issued.
+    await this.sessions.resolve(ownerId,sessionId);
+    return this.approvals.issue(ownerId,sessionId,selector);
+  }
   submit(ownerId:string,sessionId:string,options:SubmitOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,"submit",engine=>engine.submit(options));
+    return this.run(ownerId,sessionId,"submit",engine=>engine.submit(options),()=>{
+      if(options.confirm!==true) return {status:"BLOCKED",message:"Form submission requires confirm=true."};
+      const approval=this.approvals.verifyAndConsume(options.approval_id,ownerId,sessionId,options.selector??"form");
+      return approval.ok?null:{status:"BLOCKED",message:approvalFailureMessage(approval.reason)};
+    });
   }
   screenshot(ownerId:string,sessionId:string,options:ScreenshotOptions = {}):Promise<BrowserResult> {
     return this.run(ownerId,sessionId,"screenshot",engine=>engine.screenshot(options));
@@ -98,10 +110,13 @@ export class BrowserRuntime {
     });
   }
 
-  private async run<T extends BrowserResult>(ownerId:string,sessionId:string,actionName:BrowserActionName,action:(engine:BrowserEngine)=>Promise<T>):Promise<T> {
+  private async run<T extends BrowserResult>(ownerId:string,sessionId:string,actionName:BrowserActionName,action:(engine:BrowserEngine)=>Promise<T>,preflight?:()=>BrowserResult|null):Promise<T> {
     return this.enqueue(ownerId,sessionId,async()=>{
       // resolve() enforces owner/session isolation and fail-closed provider state before every operation.
       const remote=await this.sessions.resolve(ownerId,sessionId);
+      // Core checks run before an engine is built or any browser side effect starts.
+      const denied=preflight?.();
+      if (denied) return denied as T;
       const key=this.key(ownerId,sessionId);
       let engine=this.engines.get(key);
       if (!engine) {

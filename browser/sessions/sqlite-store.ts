@@ -21,13 +21,17 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
       provider TEXT NOT NULL,
       provider_session_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
+      expires_at TEXT NOT NULL,
+      budget_reservation_id TEXT NOT NULL DEFAULT ''
     ) WITHOUT ROWID`);
     // Upgrade a store created before expiry existed. An empty expiry is treated as stale by the
     // manager (fail closed) until reconciliation removes the row.
     const columns = this.db.prepare("PRAGMA table_info(browser_sessions)").all() as { name: string }[];
     if (!columns.some((column) => column.name === "expires_at")) {
       this.db.exec("ALTER TABLE browser_sessions ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.some((column) => column.name === "budget_reservation_id")) {
+      this.db.exec("ALTER TABLE browser_sessions ADD COLUMN budget_reservation_id TEXT NOT NULL DEFAULT ''");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS browser_sessions_owner ON browser_sessions(owner_id)");
     this.db.exec(`CREATE TABLE IF NOT EXISTS browser_session_reservations (
@@ -38,19 +42,19 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
 
   async get(handle: string): Promise<BrowserSessionRecord | undefined> {
     this.assertOpen();
-    const row = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at FROM browser_sessions WHERE handle = ?").get(handle) as Record<string, string> | undefined;
+    const row = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at, budget_reservation_id FROM browser_sessions WHERE handle = ?").get(handle) as Record<string, string> | undefined;
     return row ? this.decode(row) : undefined;
   }
 
   async listByOwner(ownerId: string): Promise<BrowserSessionRecord[]> {
     this.assertOpen();
-    const rows = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at FROM browser_sessions WHERE owner_id = ? ORDER BY created_at").all(ownerId) as Record<string, string>[];
+    const rows = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at, budget_reservation_id FROM browser_sessions WHERE owner_id = ? ORDER BY created_at").all(ownerId) as Record<string, string>[];
     return rows.map(row => this.decode(row));
   }
 
   async listAll(): Promise<BrowserSessionRecord[]> {
     this.assertOpen();
-    const rows = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at FROM browser_sessions ORDER BY created_at").all() as Record<string, string>[];
+    const rows = this.db.prepare("SELECT handle, owner_id, provider, provider_session_id, created_at, expires_at, budget_reservation_id FROM browser_sessions ORDER BY created_at").all() as Record<string, string>[];
     return rows.map(row => this.decode(row));
   }
 
@@ -62,8 +66,8 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
     try {
       const pending=this.db.prepare("SELECT count FROM browser_session_reservations WHERE owner_id = ?").get(record.ownerId) as {count:number}|undefined;
       if(!pending || pending.count<1) throw new Error("Browser session has no capacity reservation.");
-      this.db.prepare("INSERT INTO browser_sessions(handle, owner_id, provider, provider_session_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-        record.handle, record.ownerId, record.provider, record.providerSessionId, record.createdAt, record.expiresAt
+      this.db.prepare("INSERT INTO browser_sessions(handle, owner_id, provider, provider_session_id, created_at, expires_at, budget_reservation_id) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        record.handle, record.ownerId, record.provider, record.providerSessionId, record.createdAt, record.expiresAt, record.budgetReservationId ?? ""
       );
       this.db.prepare("UPDATE browser_session_reservations SET count = count - 1 WHERE owner_id = ?").run(record.ownerId);
       this.db.prepare("DELETE FROM browser_session_reservations WHERE owner_id = ? AND count <= 0").run(record.ownerId);
@@ -128,6 +132,7 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
       providerSessionId: row.provider_session_id,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
+      ...(row.budget_reservation_id ? { budgetReservationId: row.budget_reservation_id } : {}),
     };
   }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BrowserProviderError, type BrowserProviderId, type ProviderSession, type ProviderSessionOptions } from "../providers/contract.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
+import type { BudgetReservation, SqliteBrowserMinuteBudget } from "./minute-budget.ts";
 
 export interface BrowserSessionRecord {
   handle: string;
@@ -10,6 +11,8 @@ export interface BrowserSessionRecord {
   createdAt: string;
   /** ISO time after which the session is closed and its provider session is stopped. */
   expiresAt: string;
+  /** Durable daily-budget reservation charged when the session ends. */
+  budgetReservationId?: string;
 }
 
 export interface BrowserSessionStore {
@@ -46,44 +49,84 @@ export interface PublicSessionHandle {
   liveViewUrl?: string;
 }
 
+export interface BrowserSessionManagerOptions {
+  ttlMs?: number;
+  now?: () => number;
+  /** Durable daily browser-minute budget; when absent, only the concurrency cap applies. */
+  budget?: SqliteBrowserMinuteBudget;
+  dailyBudgetMinutes?: number;
+  /** Minutes held per session. Defaults to the session TTL, capped by the daily limit. */
+  budgetReservationMinutes?: number;
+}
+
 export class BrowserSessionManager {
   private readonly router: ProviderRouter;
   private readonly store: BrowserSessionStore;
   private readonly maxConcurrentPerOwner: number;
   private readonly ttlMs: number;
   private readonly now: () => number;
+  private readonly budget: SqliteBrowserMinuteBudget | null;
+  private readonly dailyBudgetMinutes: number;
+  private readonly budgetReservationMinutes: number;
 
-  constructor(router: ProviderRouter, store: BrowserSessionStore, maxConcurrentPerOwner = 3, options: { ttlMs?: number; now?: () => number } = {}) {
+  constructor(router: ProviderRouter, store: BrowserSessionStore, maxConcurrentPerOwner = 3, options: BrowserSessionManagerOptions = {}) {
     this.router = router;
     this.store = store;
     this.maxConcurrentPerOwner = maxConcurrentPerOwner;
     this.ttlMs = Math.max(60_000, Math.min(options.ttlMs ?? DEFAULT_SESSION_TTL_MS, 24 * 60 * 60_000));
     this.now = options.now ?? Date.now;
+    this.budget = options.budget ?? null;
+    this.dailyBudgetMinutes = Math.max(1, options.dailyBudgetMinutes ?? 10);
+    this.budgetReservationMinutes = Math.max(1 / 60, options.budgetReservationMinutes ?? this.ttlMs / 60_000);
   }
 
   async create(ownerId: string, options: ProviderSessionOptions = {}): Promise<PublicSessionHandle> {
     this.assertOwner(ownerId);
-    // Reservation is atomic in the store, so concurrent create calls cannot exceed the owner limit.
-    if (!(await this.store.reserve(ownerId, this.maxConcurrentPerOwner))) {
-      throw new BrowserProviderError("steel", "Per-owner browser concurrency limit reached.", 429);
+    let budgetReservation: BudgetReservation | null = null;
+    if (this.budget) {
+      const now = this.now();
+      // Hold only what remains, so a partly used day still permits a shorter session.
+      const remaining = (await this.budget.snapshot(ownerId, this.dailyBudgetMinutes, now)).remainingMinutes;
+      const reservationMinutes = Math.min(this.budgetReservationMinutes, remaining);
+      if (reservationMinutes < 1 / 60) {
+        throw new BrowserProviderError("steel", "Daily browser-minute budget exhausted.", 429);
+      }
+      budgetReservation = await this.budget.reserve(ownerId, {
+        dailyLimitMinutes: this.dailyBudgetMinutes,
+        reservationMinutes,
+        ttlMinutes: this.ttlMs / 60_000,
+        now,
+      });
+      if (!budgetReservation) {
+        throw new BrowserProviderError("steel", "Daily browser-minute budget exhausted.", 429);
+      }
     }
 
-    let reservationHeld = true;
+    let budgetHeld = Boolean(budgetReservation);
+    let reservationHeld = false;
     try {
+      // Reservation is atomic in the store, so concurrent create calls cannot exceed the owner limit.
+      if (!(await this.store.reserve(ownerId, this.maxConcurrentPerOwner))) {
+        throw new BrowserProviderError("steel", "Per-owner browser concurrency limit reached.", 429);
+      }
+      reservationHeld = true;
       const routed = await this.router.createSession(options);
       const createdAt = new Date(this.now()).toISOString();
+      const budgetTtlMs = budgetReservation ? budgetReservation.reservedMinutes * 60_000 : this.ttlMs;
       const record: BrowserSessionRecord = {
         handle: randomUUID(),
         ownerId,
         provider: routed.session.provider,
         providerSessionId: routed.session.id,
         createdAt,
-        expiresAt: new Date(this.now() + this.ttlMs).toISOString(),
+        expiresAt: new Date(this.now() + Math.min(this.ttlMs, budgetTtlMs)).toISOString(),
+        ...(budgetReservation ? { budgetReservationId: budgetReservation.reservationId } : {}),
       };
       try {
         // put() atomically converts the reserved slot into an active session row.
         await this.store.put(record);
         reservationHeld = false;
+        budgetHeld = false;
       } catch {
         // Do not orphan a billable provider session if durable ownership storage fails.
         await this.router.getProvider(record.provider)?.stopSession(record.providerSessionId).catch(() => {});
@@ -97,8 +140,9 @@ export class BrowserSessionManager {
         ...(routed.session.liveViewUrl ? { liveViewUrl: routed.session.liveViewUrl } : {}),
       };
     } finally {
-      // Provider creation or persistence failed before the reservation was committed.
+      // Provider creation or persistence failed before the reservations were committed.
       if (reservationHeld) await this.store.releaseReservation(ownerId);
+      if (budgetHeld && budgetReservation) await this.budget?.release(budgetReservation.reservationId).catch(() => {});
     }
   }
 
@@ -116,6 +160,7 @@ export class BrowserSessionManager {
       remote = await provider.getSession(record.providerSessionId);
     } catch (error) {
       if (isProviderNotFound(error)) {
+        await this.settleBudget(record);
         await this.store.delete(record.handle);
         throw new BrowserProviderError(record.provider, "Browser session not found.", 404);
       }
@@ -123,6 +168,7 @@ export class BrowserSessionManager {
       throw new BrowserProviderError(record.provider, "Browser session status could not be reconciled; retry later.", 503);
     }
     if (remote.status !== "running" && remote.status !== "starting") {
+      await this.settleBudget(record);
       await this.store.delete(record.handle);
       throw new BrowserProviderError(record.provider, "Browser session is no longer running.", 410);
     }
@@ -135,6 +181,7 @@ export class BrowserSessionManager {
     const provider = this.router.getProvider(record.provider);
     if (!provider) throw new BrowserProviderError(record.provider, "Session provider is not configured.");
     await provider.stopSession(record.providerSessionId);
+    await this.settleBudget(record);
     await this.store.delete(record.handle);
   }
 
@@ -154,6 +201,7 @@ export class BrowserSessionManager {
       }
       const provider = this.router.getProvider(record.provider);
       if (!provider) {
+        await this.settleBudget(record);
         await this.store.delete(record.handle);
         summary.orphaned++;
         continue;
@@ -161,6 +209,7 @@ export class BrowserSessionManager {
       try {
         const remote = await provider.getSession(record.providerSessionId);
         if (remote.status === "stopped" || remote.status === "failed") {
+          await this.settleBudget(record);
           await this.store.delete(record.handle);
           summary.orphaned++;
         } else if (remote.status === "unknown") {
@@ -168,6 +217,7 @@ export class BrowserSessionManager {
         }
       } catch (error) {
         if (isProviderNotFound(error)) {
+          await this.settleBudget(record);
           await this.store.delete(record.handle);
           summary.orphaned++;
         } else {
@@ -187,7 +237,16 @@ export class BrowserSessionManager {
   private async reap(record: BrowserSessionRecord): Promise<void> {
     const provider = this.router.getProvider(record.provider);
     if (provider) await provider.stopSession(record.providerSessionId).catch(() => {});
+    await this.settleBudget(record);
     await this.store.delete(record.handle);
+  }
+
+  /** Charge actual elapsed minutes and refund the unused hold. Failures leave the hold for recovery. */
+  private async settleBudget(record: BrowserSessionRecord, now = this.now()): Promise<void> {
+    if (!this.budget || !record.budgetReservationId) return;
+    const createdAt = Date.parse(record.createdAt);
+    const elapsedMinutes = Number.isFinite(createdAt) ? Math.max(0, now - createdAt) / 60_000 : this.ttlMs / 60_000;
+    await this.budget.charge(record.budgetReservationId, elapsedMinutes, now);
   }
 
   private async requireOwned(ownerId: string, handle: string): Promise<BrowserSessionRecord> {

@@ -30,7 +30,7 @@ const READ_TOOLS = new Set([
   "aetherica_browser_screenshot", "aetherica_browser_fetch",
 ]);
 const WRITE_TOOLS = new Set(["aetherica_browser_create_session", "aetherica_browser_write", "aetherica_browser_click", "aetherica_browser_close_session"]);
-const SUBMIT_TOOLS = new Set(["aetherica_browser_submit"]);
+const SUBMIT_TOOLS = new Set(["aetherica_browser_request_submit_approval", "aetherica_browser_submit"]);
 
 /** Tool-to-scope mapping; unknown tools are rejected before any browser work begins. */
 export function requiredScope(tool: string): string | null {
@@ -48,7 +48,9 @@ type ToolDefinition = {
   annotations:{readOnlyHint:boolean;destructiveHint:boolean;idempotentHint:boolean;openWorldHint:boolean};
 };
 
-const session = {type:"string",minLength:36,maxLength:36,pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",description:"Opaque session handle returned by create_session."};
+const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const session = {type:"string",minLength:36,maxLength:36,pattern:UUID_PATTERN,description:"Opaque session handle returned by create_session."};
+const approvalId = {type:"string",minLength:36,maxLength:36,pattern:UUID_PATTERN,description:"Single-use approval from aetherica_browser_request_submit_approval."};
 const selector = {type:"string",minLength:1,maxLength:2048};
 export const BROWSER_TOOLS:ToolDefinition[] = [
   {name:"aetherica_browser_create_session",title:"Create browser session",description:"Create an isolated, owner-scoped remote browser session.",inputSchema:{type:"object",additionalProperties:false,properties:{}},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},
@@ -57,7 +59,8 @@ export const BROWSER_TOOLS:ToolDefinition[] = [
   {name:"aetherica_browser_scrape",title:"Scrape page",description:"Extract visible text from a selected page region with evidence metadata.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector,max_chars:{type:"integer",minimum:1,maximum:100000}},required:["session_id"]},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}},
   {name:"aetherica_browser_write",title:"Write/type",description:"Fill a non-sensitive field. Password, OTP, token, secret and hidden fields are blocked.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector,text:{type:"string",maxLength:20000}},required:["session_id","selector","text"]},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},
   {name:"aetherica_browser_click",title:"Click",description:"Click a non-submit element. Submit controls require the separate confirmed submit action.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector},required:["session_id","selector"]},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},
-  {name:"aetherica_browser_submit",title:"Submit form",description:"Submit a form only with explicit confirm=true for this call.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector,confirm:{type:"boolean"}},required:["session_id","confirm"]},annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true}},
+  {name:"aetherica_browser_request_submit_approval",title:"Request submit approval",description:"Issue a single-use, expiring approval bound to this owner, session and exact form selector. Pass approval_id to aetherica_browser_submit.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector},required:["session_id"]},annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true}},
+  {name:"aetherica_browser_submit",title:"Submit form",description:"Submit a form only with explicit confirm=true and a single-use approval_id for the exact session and selector.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,selector,confirm:{type:"boolean"},approval_id:approvalId},required:["session_id","confirm","approval_id"]},annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true}},
   {name:"aetherica_browser_screenshot",title:"Screenshot",description:"Capture the current page screenshot as a private session artifact.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,full_page:{type:"boolean"}},required:["session_id"]},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}},
   {name:"aetherica_browser_fetch",title:"Fetch/download",description:"Fetch a public URL with redirect checks and the Browser Core file-type and 10 MiB limits.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session,url:{type:"string",format:"uri",maxLength:2048},filename:{type:"string",maxLength:128}},required:["session_id","url"]},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:true}},
   {name:"aetherica_browser_close_session",title:"Close browser session",description:"Close the caller-owned browser session and release provider resources.",inputSchema:{type:"object",additionalProperties:false,properties:{session_id:session},required:["session_id"]},annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true}}
@@ -87,10 +90,13 @@ function optionalBooleanArg(args:Record<string,unknown>,name:string):boolean|und
   if(typeof args[name]!=="boolean") invalid(`${name} must be a boolean.`);
   return args[name];
 }
-function sessionArg(args:Record<string,unknown>):string {
-  const value=stringArg(args,"session_id",36,36);
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) invalid("session_id must be a valid UUID.");
+function uuidArg(args:Record<string,unknown>,name:string):string {
+  const value=stringArg(args,name,36,36);
+  if(!new RegExp(UUID_PATTERN,"i").test(value)) invalid(`${name} must be a valid UUID.`);
   return value;
+}
+function sessionArg(args:Record<string,unknown>):string {
+  return uuidArg(args,"session_id");
 }
 
 export class BrowserInputError extends Error {
@@ -139,11 +145,16 @@ export class BrowserToolRegistry {
         const sessionId=sessionArg(args), selectorValue=stringArg(args,"selector",2048);
         return this.runtime.click(context.ownerId,sessionId,{selector:selectorValue});
       }
+      case "aetherica_browser_request_submit_approval": {
+        keys(args,["session_id","selector"]);
+        const sessionId=sessionArg(args), selectorValue=optionalStringArg(args,"selector",2048,1);
+        return this.runtime.requestSubmitApproval(context.ownerId,sessionId,selectorValue??"form");
+      }
       case "aetherica_browser_submit": {
-        keys(args,["session_id","selector","confirm"]);
-        const sessionId=sessionArg(args), selectorValue=optionalStringArg(args,"selector",2048);
+        keys(args,["session_id","selector","confirm","approval_id"]);
+        const sessionId=sessionArg(args), selectorValue=optionalStringArg(args,"selector",2048,1), approval=uuidArg(args,"approval_id");
         if(typeof args.confirm!=="boolean") invalid("confirm must be a boolean.");
-        return this.runtime.submit(context.ownerId,sessionId,{...(selectorValue!==undefined?{selector:selectorValue}:{}),confirm:args.confirm});
+        return this.runtime.submit(context.ownerId,sessionId,{...(selectorValue!==undefined?{selector:selectorValue}:{}),confirm:args.confirm,approval_id:approval});
       }
       case "aetherica_browser_screenshot": {
         keys(args,["session_id","full_page"]);

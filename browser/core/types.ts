@@ -6,7 +6,7 @@ export interface OpenOptions { url: string; wait_until?: "domcontentloaded" | "l
 export interface ReadOptions { selector?: string; max_chars?: number }
 export interface ClickOptions { selector: string; confirm?: boolean }
 export interface TypeOptions { selector: string; text: string }
-export interface SubmitOptions { selector?: string; confirm: boolean }
+export interface SubmitOptions { selector?: string; confirm: boolean; approval_id?: string }
 export interface ScreenshotOptions { full_page?: boolean }
 export interface DownloadOptions { url: string; filename?: string }
 export interface BrowserEngine {

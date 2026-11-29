@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { BrowserProviderError, type BrowserProvider, type BrowserProviderId, type ProviderSession } from "../providers/contract.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type BrowserSessionRecord, type BrowserSessionStore } from "./manager.ts";
+import { SqliteBrowserMinuteBudget } from "./minute-budget.ts";
 
 class MemoryStore implements BrowserSessionStore {
   records = new Map<string, BrowserSessionRecord>();
@@ -146,6 +150,35 @@ test("reconciliation reaps expired and orphaned sessions and keeps unreconcilabl
     assert.ok(error instanceof BrowserProviderError);
     assert.equal(error.statusCode,503);return true;
   });
+});
+
+test("session creation reserves the daily budget and close charges the elapsed minutes", async () => {
+  const dir=await mkdtemp(join(tmpdir(),"aetherica-manager-budget-"));
+  let now=Date.parse("2026-11-29T12:00:00.000Z");
+  const budget=new SqliteBrowserMinuteBudget(join(dir,"budget.sqlite"),{now:()=>now});
+  try {
+    const store=new MemoryStore();
+    const manager=new BrowserSessionManager(new ProviderRouter([makeProvider()]),store,3,{
+      ttlMs:15*60_000,now:()=>now,budget,dailyBudgetMinutes:10,budgetReservationMinutes:10,
+    });
+    const session=await manager.create("owner-a");
+    assert.ok(store.records.get(session.sessionId)?.budgetReservationId);
+    assert.equal((await budget.snapshot("owner-a",10)).reservedMinutes,10);
+    await assert.rejects(()=>manager.create("owner-a"),/Daily browser-minute budget exhausted/);
+    now+=2*60_000;
+    await manager.close("owner-a",session.sessionId);
+    assert.deepEqual(await budget.snapshot("owner-a",10),{utcDay:"2026-11-29",usedMinutes:2,reservedMinutes:0,remainingMinutes:8});
+
+    // A partly used day still admits a session, holding only the remaining minutes.
+    const second=await manager.create("owner-a");
+    assert.equal((await budget.snapshot("owner-a",10)).reservedMinutes,8);
+    now+=60_000;
+    await manager.close("owner-a",second.sessionId);
+    assert.deepEqual(await budget.snapshot("owner-a",10),{utcDay:"2026-11-29",usedMinutes:3,reservedMinutes:0,remainingMinutes:7});
+  } finally {
+    budget.close();
+    await rm(dir,{recursive:true,force:true});
+  }
 });
 
 test("restart recovery uses the durable record and does not create a provider session", async () => {
