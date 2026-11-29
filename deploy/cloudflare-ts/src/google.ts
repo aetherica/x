@@ -64,13 +64,15 @@ export function parseIdToken(idToken: string, o: { issuers: readonly string[]; c
 	let claims: Record<string, unknown>;
 	try {
 		const json = atob(parts[1]!.replace(/-/g, "+").replace(/_/g, "/"));
-		claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Malformed ID token");
+		claims = parsed as Record<string, unknown>;
 	} catch {
 		throw new Error("Malformed ID token");
 	}
 	if (typeof claims.iss !== "string" || !o.issuers.includes(claims.iss)) throw new Error("ID token issuer is not the expected provider");
 	const aud = claims.aud;
-	if (!(aud === clientId || (Array.isArray(aud) && aud.includes(clientId)))) throw new Error("ID token audience mismatch");
+	if (!(aud === clientId || (Array.isArray(aud) && aud.every((item) => typeof item === "string") && aud.includes(clientId)))) throw new Error("ID token audience mismatch");
 	// OIDC Core 3.1.3.7: with several audiences, azp must be present and be this client.
 	if (Array.isArray(aud) && aud.length > 1 && claims.azp !== clientId) throw new Error("ID token authorized party mismatch");
 	if (claims.azp !== undefined && claims.azp !== clientId) throw new Error("ID token authorized party mismatch");
