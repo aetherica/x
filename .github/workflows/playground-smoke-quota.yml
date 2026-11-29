@@ -28,7 +28,13 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh issue create --repo "${{ github.repository }}" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue." || true
+        run: |
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title Scheduled smoke failure" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "Existing open smoke failure issue: #$existing"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue."
+          fi
   quota:
     runs-on: ubuntu-latest
     steps:
