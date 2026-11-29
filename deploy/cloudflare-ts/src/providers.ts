@@ -43,7 +43,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
 	google: {
 		id: "google", label: "Google", callbackPath: "/oauth/google/callback",
 		authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth", tokenUrl: "https://oauth2.googleapis.com/token",
-		scope: "openid", oidc: true, issuers: ["https://accounts.google.com", "accounts.google.com"], clientAuth: "post",
+		scope: "openid", oidc: true, issuers: ["https://accounts.google.com", "accounts.google.com"], jwksUrl: "https://www.googleapis.com/oauth2/v3/certs", clientAuth: "post",
 		extraAuthorizeParams: { prompt: "select_account" },
 	},
 	github: {
@@ -54,7 +54,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
 	openai: {
 		id: "openai", label: "ChatGPT", callbackPath: "/oauth/openai/callback",
 		authorizeUrl: "https://auth.openai.com/api/accounts/authorize", tokenUrl: "https://auth.openai.com/api/accounts/oauth/token",
-		scope: "openid", oidc: true, issuers: ["https://auth.openai.com"], clientAuth: "basic",
+		scope: "openid", oidc: true, issuers: ["https://auth.openai.com"], jwksUrl: "https://auth.openai.com/.well-known/jwks.json", clientAuth: "basic",
 	},
 };
 
@@ -99,6 +99,82 @@ export function authorizeUrl(env: ProviderEnv, id: ProviderId, o: { origin: stri
 /** The stable subject at the provider after a successful code exchange. */
 export interface ProviderIdentity { provider: ProviderId; subject: string }
 
+interface CachedJwks {
+	keys: JsonWebKey[];
+	expiresAt: number;
+	fetchedAt: number;
+}
+const JWKS_CACHE = new Map<string, CachedJwks>();
+
+function decodeBase64Url(value: string): Uint8Array {
+	if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Malformed ID token");
+	const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+	const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+	return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function parseMaxAge(value: string | null): number {
+	if (!value) return 300;
+	if (/\bno-store\b/i.test(value)) return 0;
+	const match = /(?:^|,)\s*max-age=(\d+)/i.exec(value);
+	if (!match) return 300;
+	return Math.max(60, Math.min(3600, Number(match[1])));
+}
+
+async function loadJwks(url: string, fetcher: typeof fetch, nowSeconds: number, force = false): Promise<CachedJwks> {
+	const cached = JWKS_CACHE.get(url);
+	if (!force && cached && cached.expiresAt > nowSeconds) return cached;
+	const response = await fetcher(url, { method: "GET", headers: { Accept: "application/json" }, redirect: "error" });
+	if (!response.ok) throw new Error("Provider signing keys could not be loaded");
+	const raw = await response.text();
+	if (raw.length > 256 * 1024) throw new Error("Provider signing keys response is too large");
+	let document: unknown;
+	try { document = JSON.parse(raw); } catch { throw new Error("Provider signing keys response is malformed"); }
+	if (!document || typeof document !== "object" || !Array.isArray((document as { keys?: unknown }).keys) || (document as { keys: unknown[] }).keys.length > 32) {
+		throw new Error("Provider signing keys response is malformed");
+	}
+	const keys = (document as { keys: unknown[] }).keys.filter((key): key is JsonWebKey =>
+		!!key && typeof key === "object" && (key as JsonWebKey).kty === "RSA" &&
+		((key as JsonWebKey & { use?: string }).use === undefined || (key as JsonWebKey & { use?: string }).use === "sig") &&
+		((key as JsonWebKey & { alg?: string }).alg === undefined || (key as JsonWebKey & { alg?: string }).alg === "RS256"));
+	if (!keys.length) throw new Error("Provider signing keys response contains no supported RSA signing keys");
+	const ttl = parseMaxAge(response.headers.get("cache-control"));
+	const entry = { keys, expiresAt: nowSeconds + ttl, fetchedAt: nowSeconds };
+	JWKS_CACHE.set(url, entry);
+	return entry;
+}
+
+/** Verify the RS256 signature against the provider's published JWKS before trusting ID-token claims. */
+async function verifyIdTokenSignature(idToken: string, jwksUrl: string, fetcher: typeof fetch, nowSeconds: number): Promise<void> {
+	const parts = idToken.split(".");
+	if (parts.length !== 3) throw new Error("Malformed ID token");
+	let header: Record<string, unknown>;
+	try { header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]!))) as Record<string, unknown>; }
+	catch { throw new Error("Malformed ID token header"); }
+	if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid || (header.typ !== undefined && header.typ !== "JWT") ||
+		(header.crit !== undefined && (!Array.isArray(header.crit) || header.crit.length > 0))) {
+		throw new Error("ID token uses an unsupported signing header");
+	}
+	let jwks = await loadJwks(jwksUrl, fetcher, nowSeconds);
+	let jwk = jwks.keys.find((key) => (key as JsonWebKey & { kid?: string }).kid === header.kid);
+	// Refresh once on a key miss, but avoid turning arbitrary kid values into a JWKS-fetch amplifier.
+	if (!jwk && nowSeconds - jwks.fetchedAt >= 30) {
+		jwks = await loadJwks(jwksUrl, fetcher, nowSeconds, true);
+		jwk = jwks.keys.find((key) => (key as JsonWebKey & { kid?: string }).kid === header.kid);
+	}
+	if (!jwk) throw new Error("ID token signing key was not found");
+	try {
+		const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+		const valid = await crypto.subtle.verify(
+			{ name: "RSASSA-PKCS1-v1_5" }, publicKey, decodeBase64Url(parts[2]!), new TextEncoder().encode(parts[0] + "." + parts[1]),
+		);
+		if (!valid) throw new Error("invalid signature");
+	} catch {
+		throw new Error("ID token signature verification failed");
+	}
+}
+
+
 /**
  * Exchanges the authorization code and returns the provider's stable subject. OIDC ID tokens come
  * straight from the token endpoint over TLS in exchange for the client secret (OIDC Core 3.1.3.7), so
@@ -123,6 +199,9 @@ export async function exchangeCode(
 	if (!response.ok || tokens.error) throw new Error(`${spec.label} token exchange failed (${response.status}${tokens.error ? ` ${tokens.error}` : ""}${typeof tokens.error_description === "string" ? `: ${tokens.error_description.slice(0, 120)}` : ""})`);
 	if (spec.oidc) {
 		if (!tokens.id_token) throw new Error(`${spec.label} returned no ID token`);
+		if (!o.nonce) throw new Error(`${spec.label} sign-in is missing its OIDC nonce`);
+		if (!spec.jwksUrl) throw new Error(`${spec.label} signing-key endpoint is not configured`);
+		await verifyIdTokenSignature(tokens.id_token, spec.jwksUrl, fetcher, nowSeconds);
 		const { sub } = parseIdToken(tokens.id_token, { issuers: spec.issuers!, clientId: creds.clientId, nowSeconds, expectedNonce: o.nonce });
 		return { provider: id, subject: sub };
 	}
