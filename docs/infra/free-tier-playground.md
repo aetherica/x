@@ -12,7 +12,6 @@ Build a provider-diverse engineering playground for Claude Code. Claude is imple
 - Cloudflare account Aetherica. Workers: aetherica, privacy, rigorx-mcp, terms, x. Production rigorx-mcp has query-string redaction and 10% sampling.
 - Render: free service x, Singapore, Docker deploy/node/Dockerfile, linked to aetherica/x main, auto-deploy on commit. URL https://x-8xah.onrender.com. Latest deploy commit 8f1166c is LIVE. Staging only; free disk ephemeral; one instance.
 - Supabase: rigor.x, Singapore, Postgres 17, ACTIVE_HEALTHY. Migration inventory from connector was empty and public tables none; security advisor INFO reports private RLS tables without policies (likely intended revoked access). Read-only grants inspection required before changes. Health/performance advisors clean.
-- Railway: no projects returned; optional/unused.
 - Vercel: team access currently blocked. Consent URL issued: https://vercel.com/sso/session-requests/eRPI9OkNpBkazS5Gpeno8QkGAqXsEMSz; owner approval required and link expires in 10 minutes. Optional.
 - OpenAI Platform API is usage-billed; no budget assumed. ChatGPT subscription does not imply API credits. BYOK optional only.
 
@@ -39,7 +38,6 @@ Build a provider-diverse engineering playground for Claude Code. Claude is imple
 
 ### Tier 3 — optional, never mandatory
 - Vercel Hobby: optional preview/static frontend or Functions after team access approval and terms/limits check. No paid integrations.
-- Railway: optional sandbox only if free allowance/credits are verified. No always-on services, volumes or DBs without confirmed zero cost. Currently no project.
 - Do not create redundant always-on clones.
 
 ## AI workflow
@@ -51,7 +49,7 @@ Build a provider-diverse engineering playground for Claude Code. Claude is imple
 ## Zero-cost/failover rules
 1. No paid plans/add-ons, billing upgrades, usage-billed API calls, resource creation that could incur charges, or credit consumption without owner approval.
 2. Track quotas, expiry, idle pause, outbound limits, build minutes, storage, bandwidth and restrictions in free-tier-ledger.md.
-3. Production critical path stays Cloudflare. Render/Supabase/Vercel/Railway are fallbacks, previews or staging—not mandatory dependencies.
+3. Production critical path stays Cloudflare. Render/Supabase/Vercel are fallbacks, previews or staging—not mandatory dependencies.
 4. Keep adapters for storage, runtime, deployment and model providers.
 5. Free-tier databases without PITR must not be sole production source of truth. Document export/restore.
 6. Failover is controlled. No automatic write switching or dual-write. Read-only/degraded until consistency is confirmed.
