@@ -5,9 +5,10 @@
 //   - A session (open -> read/click/type/submit/screenshot -> close) stays on the backend that opened it:
 //     page state lives in that browser, so a session is never split.
 //   - Independent URLs (openMany) are spread over all healthy backends in parallel.
-//   - Failover happens only on infrastructure failure (status ERROR or a thrown error). BLOCKED and
-//     NEEDS_HUMAN are policy outcomes (robots, private address, CAPTCHA, login, paywall): retrying them on
-//     another host would be a way round the policy, so they are returned as they are.
+//   - Failover happens only on infrastructure failure (status ERROR or a thrown error that is not a
+//     policy result). BLOCKED and NEEDS_HUMAN are policy outcomes (robots, private address, CAPTCHA,
+//     login, paywall): retrying them on another host would be a way round the policy, so they are
+//     returned as they are, whether a backend returns or throws them.
 //   - Pacing is per target host and shared by all backends: spreading over hosts must not raise the
 //     request rate any one site sees (README: one-second host pacing).
 import type { BrowserEngine, BrowserResult, ClickOptions, DownloadOptions, OpenOptions, ReadOptions, ScreenshotOptions, SubmitOptions, TypeOptions } from "./types.ts";
@@ -37,9 +38,15 @@ interface BackendState { backend: Backend; active: number; failures: number; ski
 
 const INFRA_FAILURE = (r: BrowserResult) => r.status === "ERROR";
 
+/** Normalizes the pacing key: one site is one hostname, with or without the root dot. */
+function paceHost(url: string): string | null {
+ try { return new URL(url).hostname.toLowerCase().replace(/\.$/, ""); } catch { return null; }
+}
+
 export class BackendPool {
  private readonly states: BackendState[];
- private readonly nextSlot = new Map<string, number>();
+ private readonly hostTail = new Map<string, Promise<void>>();
+ private readonly hostLast = new Map<string, number>();
  readonly hostIntervalMs: number;
  private readonly cooldownMs: number;
  private readonly maxCooldownMs: number;
@@ -81,14 +88,41 @@ export class BackendPool {
   s.skipUntil = this.now() + Math.min(this.maxCooldownMs, this.cooldownMs * 2 ** (s.failures - 1));
  }
 
- /** Waits for this target host's turn; turns are handed out in call order, shared by all backends. */
- async pace(url: string): Promise<void> {
-  let host: string;
-  try { host = new URL(url).hostname.toLowerCase(); } catch { return; } // the engine's own URL check rejects it
+ /** Runs `request` after this target host's turn. Turns are serialized per host and shared by all
+  * backends. The turn is released as soon as the request starts, so the interval is measured from the
+  * previous request rather than from when the call was made; slow backend creation and failover
+  * retries cannot make two requests to one site closer than hostIntervalMs. */
+ async runPaced<T>(url: string, request: () => Promise<T>): Promise<T> {
+  const host = paceHost(url);
+  if (host === null) return request(); // the engine's own URL check rejects it
+  const previous = this.hostTail.get(host) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const tail = previous.then(() => gate, () => gate);
+  this.hostTail.set(host, tail);
+  const done = () => { release(); if (this.hostTail.get(host) === tail) this.hostTail.delete(host); };
+  try {
+   await previous.catch(() => {});
+   const last = this.hostLast.get(host);
+   if (last !== undefined) {
+    const wait = this.hostIntervalMs - (this.now() - last);
+    if (wait > 0) await this.sleep(wait);
+   }
+   this.hostLast.set(host, this.now());
+  } catch (e) {
+   done();
+   throw e;
+  }
+  let result: Promise<T>;
+  try { result = request(); } catch (e) { done(); throw e; }
+  done();
+  return result;
+ }
+
+ /** Free session slots on healthy (not cooling) backends. */
+ freeCapacity(): number {
   const t = this.now();
-  const slot = Math.max(t, this.nextSlot.get(host) ?? 0);
-  this.nextSlot.set(host, slot + this.hostIntervalMs);
-  if (slot > t) await this.sleep(slot - t);
+  return this.states.reduce((n, s) => n + (s.skipUntil <= t ? Math.max(0, s.backend.maxConcurrent - s.active) : 0), 0);
  }
 
  snapshot(): { id: string; host: HostKind; active: number; max: number; failures: number; cooling: boolean; latency_ms: number }[] {
@@ -101,7 +135,6 @@ type Bound = { state: BackendState; engine: BrowserEngine };
 
 /** Opens a URL on the best backend, moving to the next one on infrastructure failure. */
 async function openOnPool(pool: BackendPool, options: OpenOptions): Promise<{ result: BrowserResult; bound: Bound | null }> {
- await pool.pace(options.url);
  const tried = new Set<string>();
  let last: BrowserResult = { status: "ERROR", message: "no backend available: all are busy or cooling down after failures" };
  for (;;) {
@@ -109,19 +142,29 @@ async function openOnPool(pool: BackendPool, options: OpenOptions): Promise<{ re
   if (!state) return { result: last, bound: null };
   tried.add(state.backend.id);
   pool.acquire(state);
-  const started = pool.now();
   let engine: BrowserEngine | null = null;
   try {
-   engine = await state.backend.create();
-   const result = await engine.open(options);
+   const created = await state.backend.create();
+   engine = created;
+   // Pace immediately before the request: failover retries and slow backend creation must not let
+   // two requests to the same target host land closer than hostIntervalMs.
+   let started = pool.now();
+   const result = await pool.runPaced(options.url, () => { started = pool.now(); return created.open(options); });
    if (INFRA_FAILURE(result)) throw Object.assign(new Error(result.message ?? "backend error"), { result });
    pool.succeeded(state, pool.now() - started);
    return { result: withBackend(result, state), bound: { state, engine } };
   } catch (e) {
+   const thrown = e as { result?: BrowserResult };
+   // A backend that signals a policy outcome by throwing must not be retried elsewhere.
+   if (thrown.result?.status === "BLOCKED" || thrown.result?.status === "NEEDS_HUMAN") {
+    pool.release(state);
+    await engine?.close().catch(() => {});
+    return { result: withBackend(thrown.result, state), bound: null };
+   }
    pool.failed(state);
    pool.release(state);
    await engine?.close().catch(() => {});
-   last = (e as { result?: BrowserResult }).result ?? { status: "ERROR", message: `${state.backend.id}: ${e instanceof Error ? e.message : String(e)}` };
+   last = thrown.result?.status === "ERROR" ? thrown.result : { status: "ERROR", message: `${state.backend.id}: ${e instanceof Error ? e.message : String(e)}` };
   }
  }
 }
@@ -141,10 +184,8 @@ export class DispatcherEngine implements BrowserEngine {
  get backendId(): string | null { return this.bound?.state.backend.id ?? null; }
 
  async open(options: OpenOptions): Promise<BrowserResult> {
-  if (this.bound) {
-   await this.pool.pace(options.url);
-   return withBackend(await this.bound.engine.open(options), this.bound.state); // same session: same browser
-  }
+  const b = this.bound;
+  if (b) return withBackend(await this.pool.runPaced(options.url, () => b.engine.open(options)), b.state); // same session: same browser
   const { result, bound } = await openOnPool(this.pool, options);
   this.bound = bound;
   return result;
@@ -178,27 +219,35 @@ export interface ManyResult { url: string; backend: string | null; open: Browser
 
 /**
  * Opens and reads independent URLs on all backends at once. Each URL is its own isolated session, closed
- * when done. Results come back in input order. Concurrency is bounded by the backends' own limits.
+ * when done. Results come back in input order. Concurrency is bounded by the free slots on healthy
+ * backends; a failure on one URL is reported in its own result and does not discard the others.
  */
 export async function openMany(pool: BackendPool, urls: string[], options: { read?: ReadOptions; open?: Omit<OpenOptions, "url"> } = {}): Promise<ManyResult[]> {
  const results: ManyResult[] = new Array(urls.length);
  let next = 0;
- const capacity = pool.snapshot().reduce((n, b) => n + b.max, 0);
+ const workers = urls.length === 0 ? 0 : Math.max(1, Math.min(pool.freeCapacity(), urls.length));
  const worker = async () => {
   for (;;) {
    const i = next++;
    if (i >= urls.length) return;
    const engine = new DispatcherEngine(pool);
+   const r: ManyResult = { url: urls[i], backend: null, open: { status: "ERROR", message: "not attempted" } };
    try {
-    const open = await engine.open({ ...options.open, url: urls[i] });
-    const r: ManyResult = { url: urls[i], backend: engine.backendId, open };
-    if (open.status === "OK") r.read = await engine.read(options.read);
-    results[i] = r;
+    r.open = await engine.open({ ...options.open, url: urls[i] });
+    r.backend = engine.backendId;
+    if (r.open.status === "OK") {
+     try { r.read = await engine.read(options.read); }
+     catch (e) { r.read = { status: "ERROR", message: e instanceof Error ? e.message : String(e) }; }
+    }
+   } catch (e) {
+    r.open = { status: "ERROR", message: e instanceof Error ? e.message : String(e) };
+    r.backend = engine.backendId;
    } finally {
-    await engine.close().catch(() => {});
+    try { await engine.close(); } catch {}
+    results[i] = r;
    }
   }
  };
- await Promise.all(Array.from({ length: Math.min(capacity, urls.length) }, worker));
+ await Promise.all(Array.from({ length: workers }, worker));
  return results;
 }

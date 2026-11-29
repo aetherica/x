@@ -63,7 +63,7 @@ test("infrastructure failure moves to the next backend and cools the failed one 
  const a = fakeBackend("cf", "cloudflare", 1, () => new Error("rendering quota exceeded"));
  const b = fakeBackend("vercel", "vercel", 1, () => "OK");
  const c = clock();
- const pool = new BackendPool([a, b], { now: c.now, sleep: c.sleep, cooldownMs: 1000 });
+ const pool = new BackendPool([a, b], { now: c.now, sleep: c.sleep, cooldownMs: 1000, hostIntervalMs: 0 });
  const s = new DispatcherEngine(pool);
  assert.equal((await s.open({ url: "https://example.com/" })).status, "OK");
  assert.equal(s.backendId, "vercel");
@@ -79,7 +79,7 @@ test("infrastructure failure moves to the next backend and cools the failed one 
 test("an ERROR result (not only a throw) also fails over", async () => {
  const a = fakeBackend("render", "render", 1, () => "ERROR");
  const b = fakeBackend("cf", "cloudflare", 1, () => "OK");
- const pool = new BackendPool([a, b], { cooldownMs: 1000 });
+ const pool = new BackendPool([a, b], { cooldownMs: 1000, hostIntervalMs: 0 });
  const s = new DispatcherEngine(pool);
  assert.equal((await s.open({ url: "https://example.com/" })).status, "OK");
  assert.equal(s.backendId, "cf");
@@ -91,7 +91,7 @@ test("BLOCKED and NEEDS_HUMAN are never retried on another host", async () => {
   const log: string[] = [];
   const a = fakeBackend("a", "cloudflare", 1, () => outcome, log);
   const b = fakeBackend("b", "render", 1, () => "OK", log);
-  const pool = new BackendPool([a, b]);
+  const pool = new BackendPool([a, b], { hostIntervalMs: 0 });
   const s = new DispatcherEngine(pool);
   const r = await s.open({ url: "https://example.com/login" });
   assert.equal(r.status, outcome);
@@ -101,10 +101,31 @@ test("BLOCKED and NEEDS_HUMAN are never retried on another host", async () => {
  }
 });
 
+test("a policy outcome thrown by a backend is not retried on another host", async () => {
+ const log: string[] = [];
+ const a: Backend = {
+  id: "a", host: "cloudflare", maxConcurrent: 1,
+  async create() {
+   const inner = await fakeBackend("a", "cloudflare", 1, () => "OK").create();
+   return { ...inner, async open() { throw Object.assign(new Error("robots"), { result: { status: "BLOCKED", message: "robots.txt disallows this path." } }); } };
+  },
+ };
+ const b = fakeBackend("b", "render", 1, () => "OK", log);
+ const pool = new BackendPool([a, b], { hostIntervalMs: 0 });
+ const s = new DispatcherEngine(pool);
+ const r = await s.open({ url: "https://example.com/private" });
+ assert.equal(r.status, "BLOCKED");
+ assert.match(r.message ?? "", /robots/);
+ assert.equal(log.length, 0, "the other backend was not asked");
+ assert.equal(s.backendId, null);
+ assert.equal(pool.snapshot().every((x) => x.failures === 0), true, "a policy outcome is not a backend failure");
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
+});
+
 test("all backends failing returns the last error, and nothing stays acquired", async () => {
  const a = fakeBackend("a", "cloudflare", 1, () => new Error("down"));
  const b = fakeBackend("b", "render", 1, () => new Error("down too"));
- const pool = new BackendPool([a, b]);
+ const pool = new BackendPool([a, b], { hostIntervalMs: 0 });
  const s = new DispatcherEngine(pool);
  const r = await s.open({ url: "https://example.com/" });
  assert.equal(r.status, "ERROR");
@@ -153,7 +174,115 @@ test("pacing per target host is shared across backends", async () => {
  const pool = new BackendPool([fakeBackend("a", "cloudflare", 5, () => "OK"), fakeBackend("b", "render", 5, () => "OK")], { now: () => t, sleep: async (ms) => { slept.push(ms); }, hostIntervalMs: 1000 });
  await openMany(pool, ["https://same.example/1", "https://same.example/2", "https://same.example/3", "https://other.example/1"]);
  // three opens of one host need two one-second waits however many backends there are; the other host waits for nothing
- assert.deepEqual(slept.sort((x, y) => x - y), [1000, 2000]);
+ assert.equal(slept.length, 2);
+ assert.equal(slept.reduce((a, b) => a + b, 0), 2000);
+});
+
+test("pacing is measured from the actual request, not from the call", async () => {
+ const c = clock();
+ const times: number[] = [];
+ const mk = (id: string, createDelay: number): Backend => ({
+  id, host: "cloudflare", maxConcurrent: 1,
+  async create() {
+   c.advance(createDelay);
+   const inner = await fakeBackend(id, "cloudflare", 1, () => "OK").create();
+   return { ...inner, async open(o) { times.push(c.now()); return inner.open(o); } };
+  },
+ });
+ const pool = new BackendPool([mk("slow", 900), mk("fast", 0)], { now: c.now, sleep: c.sleep, hostIntervalMs: 1000 });
+ const a = new DispatcherEngine(pool), b = new DispatcherEngine(pool);
+ await Promise.all([a.open({ url: "https://same.example/1" }), b.open({ url: "https://same.example/2" })]);
+ assert.equal(times.length, 2);
+ assert.ok(Math.abs(times[1]! - times[0]!) >= 1000, `opens at ${times[0]} and ${times[1]} are too close`);
+ await Promise.all([a.close(), b.close()]);
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
+});
+
+test("failover waits for the target host's turn", async () => {
+ const c = clock();
+ const times: number[] = [];
+ const mk = (id: string, fail: boolean): Backend => ({
+  id, host: "cloudflare", maxConcurrent: 1,
+  async create() {
+   const inner = await fakeBackend(id, "cloudflare", 1, () => (fail ? new Error("down") : "OK")).create();
+   return { ...inner, async open(o) { times.push(c.now()); return inner.open(o); } };
+  },
+ });
+ const pool = new BackendPool([mk("a", true), mk("b", false)], { now: c.now, sleep: c.sleep, hostIntervalMs: 1000 });
+ const s = new DispatcherEngine(pool);
+ assert.equal((await s.open({ url: "https://same.example/" })).status, "OK");
+ assert.equal(times.length, 2);
+ assert.ok(times[1]! - times[0]! >= 1000, `attempts at ${times[0]} and ${times[1]} are too close`);
+ await s.close();
+});
+
+test("one target host is paced the same with and without a trailing dot", async () => {
+ const slept: number[] = [];
+ const pool = new BackendPool([fakeBackend("a", "local", 1, () => "OK")], { now: () => 1_000_000, sleep: async (ms) => { slept.push(ms); }, hostIntervalMs: 1000 });
+ await pool.runPaced("https://example.com/a", async () => undefined);
+ await pool.runPaced("https://example.com./b", async () => undefined);
+ assert.deepEqual(slept, [1000]);
+});
+
+test("openMany sizes workers from free slots, not raw backend capacity", async () => {
+ const a = fakeBackend("a", "cloudflare", 1, () => "OK");
+ const b = fakeBackend("b", "render", 1, () => "OK");
+ const pool = new BackendPool([a, b], { hostIntervalMs: 0 });
+ const held = new DispatcherEngine(pool);
+ assert.equal((await held.open({ url: "https://held.example/" })).status, "OK");
+ const results = await openMany(pool, ["https://one.example/", "https://two.example/"]);
+ assert.equal(results.length, 2);
+ assert.equal(results.every((r) => r.open.status === "OK"), true);
+ assert.equal(results.every((r) => r.backend !== null), true);
+ assert.equal(pool.snapshot().filter((x) => x.active === 1).length, 1, "the held session is still counted");
+ await held.close();
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
+});
+
+test("openMany ignores cooling backends when sizing workers", async () => {
+ const a = fakeBackend("a", "cloudflare", 1, () => "OK");
+ const b = fakeBackend("b", "render", 1, () => "OK");
+ const c = clock();
+ const pool = new BackendPool([a, b], { now: c.now, sleep: c.sleep, hostIntervalMs: 0, cooldownMs: 1000 });
+ pool.failed(pool.candidates().find((x) => x.backend.id === "a")!);
+ const results = await openMany(pool, ["https://one.example/", "https://two.example/"]);
+ assert.equal(results.every((r) => r.open.status === "OK"), true);
+ assert.equal(results.every((r) => r.backend === "b"), true);
+ assert.equal(a.created, 0);
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
+});
+
+test("openMany closes a backend after a policy refusal", async () => {
+ const a = fakeBackend("a", "cloudflare", 1, () => "BLOCKED");
+ const pool = new BackendPool([a], { hostIntervalMs: 0 });
+ const results = await openMany(pool, ["https://example.com/blocked"]);
+ assert.equal(results[0]!.open.status, "BLOCKED");
+ assert.equal(results[0]!.backend, "a");
+ assert.equal(a.created, 1);
+ assert.equal(a.closed, 1);
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
+});
+
+test("one read failure does not discard the other openMany results", async () => {
+ let reads = 0;
+ const base = fakeBackend("a", "local", 1, () => "OK");
+ const flaky: Backend = {
+  id: "a", host: "local", maxConcurrent: 1,
+  async create() {
+   const inner = await base.create();
+   return { ...inner, async read(o) { if (reads++ === 0) throw new Error("read exploded"); return inner.read(o); } };
+  },
+ };
+ const pool = new BackendPool([flaky], { hostIntervalMs: 0 });
+ const results = await openMany(pool, ["https://one.example/", "https://two.example/"]);
+ assert.equal(results.length, 2);
+ assert.equal(results[0]!.open.status, "OK");
+ assert.equal(results[0]!.read?.status, "ERROR");
+ assert.match(results[0]!.read?.message ?? "", /read exploded/);
+ assert.equal(results[1]!.open.status, "OK");
+ assert.equal(results[1]!.read?.status, "OK");
+ assert.equal(results[1]!.read?.data?.text, "text of https://two.example/");
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
 });
 
 test("configuration is checked", () => {
