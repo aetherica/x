@@ -107,6 +107,36 @@ interface CachedJwks {
 	fetchedAt: number;
 }
 const JWKS_CACHE = new Map<string, CachedJwks>();
+const JWKS_MAX_BYTES = 256 * 1024;
+const JWKS_TIMEOUT_MS = 5_000;
+const TOKEN_TIMEOUT_MS = 10_000;
+
+/** Reads a response body, refusing to buffer more than `maxBytes`. */
+async function readCapped(response: Response, maxBytes: number): Promise<string> {
+	if (!response.body) return "";
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => {});
+				throw new Error("Provider signing keys response is too large");
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const bytes = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+	return new TextDecoder().decode(bytes);
+}
 
 function decodeBase64Url(value: string): Uint8Array {
 	if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Malformed ID token");
@@ -126,10 +156,16 @@ function parseMaxAge(value: string | null): number {
 async function loadJwks(url: string, fetcher: typeof fetch, nowSeconds: number, force = false): Promise<CachedJwks> {
 	const cached = JWKS_CACHE.get(url);
 	if (!force && cached && cached.expiresAt > nowSeconds) return cached;
-	const response = await fetcher(url, { method: "GET", headers: { Accept: "application/json" }, redirect: "error" });
+	const response = await fetcher(url, {
+		method: "GET",
+		headers: { Accept: "application/json" },
+		redirect: "error",
+		signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
+	});
 	if (!response.ok) throw new Error("Provider signing keys could not be loaded");
-	const raw = await response.text();
-	if (raw.length > 256 * 1024) throw new Error("Provider signing keys response is too large");
+	const declared = response.headers.get("content-length");
+	if (declared && Number(declared) > JWKS_MAX_BYTES) throw new Error("Provider signing keys response is too large");
+	const raw = await readCapped(response, JWKS_MAX_BYTES);
 	let document: unknown;
 	try { document = JSON.parse(raw); } catch { throw new Error("Provider signing keys response is malformed"); }
 	if (!document || typeof document !== "object" || !Array.isArray((document as { keys?: unknown }).keys) || (document as { keys: unknown[] }).keys.length > 32) {
@@ -195,7 +231,11 @@ export async function exchangeCode(
 	});
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
 	if (spec.clientAuth === "basic") headers.Authorization = `Basic ${btoa(`${encodeURIComponent(creds.clientId)}:${encodeURIComponent(creds.clientSecret)}`)}`;
-	const response = await fetcher(spec.tokenUrl, { method: "POST", headers, body });
+	const response = await fetcher(spec.tokenUrl, {
+		method: "POST", headers, body,
+		redirect: "error",
+		signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+	});
 	const tokens = (await response.json().catch(() => ({}))) as { id_token?: string; access_token?: string; error?: string; error_description?: string };
 	if (!response.ok || tokens.error) throw new Error(`${spec.label} token exchange failed (${response.status}${tokens.error ? ` ${tokens.error}` : ""}${typeof tokens.error_description === "string" ? `: ${tokens.error_description.slice(0, 120)}` : ""})`);
 	if (spec.oidc) {
@@ -209,6 +249,8 @@ export async function exchangeCode(
 	if (!tokens.access_token) throw new Error(`${spec.label} returned no access token`);
 	const user = await fetcher("https://api.github.com/user", {
 		headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/vnd.github+json", "User-Agent": "Aetherica", "X-GitHub-Api-Version": "2022-11-28" },
+		redirect: "error",
+		signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
 	});
 	const profile = (await user.json().catch(() => ({}))) as { id?: unknown };
 	if (!user.ok || typeof profile.id !== "number" || !Number.isSafeInteger(profile.id) || profile.id <= 0) throw new Error(`GitHub user lookup failed (${user.status})`);

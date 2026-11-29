@@ -150,7 +150,11 @@ test("ChatGPT sign-in: client_secret_basic, JWKS signature and OIDC claims are v
 	assert.equal(first.calls[0]!.url, tokenUrl);
 	assert.equal((first.calls[0]!.init!.headers as Record<string, string>).Authorization, "Basic " + btoa("app_1:sec"));
 	assert.equal((first.calls[0]!.init!.body as URLSearchParams).get("client_secret"), null);
+	assert.equal(first.calls[0]!.init!.redirect, "error");
+	assert.ok(first.calls[0]!.init!.signal instanceof AbortSignal);
 	assert.equal(first.calls[1]!.url, jwksUrl);
+	assert.equal(first.calls[1]!.init!.redirect, "error");
+	assert.ok(first.calls[1]!.init!.signal instanceof AbortSignal);
 
 	const wrongKey = await crypto.subtle.generateKey(
 		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
@@ -168,11 +172,33 @@ test("ChatGPT sign-in: client_secret_basic, JWKS signature and OIDC claims are v
 	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, notYetValid.fetcher, now), /not yet valid/);
 	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v" }, first.fetcher, now), /nonce/);
 });
+test("oversized JWKS responses are refused before they are buffered", async () => {
+	const env = { OPENAI_CLIENT_ID: "app_1", OPENAI_CLIENT_SECRET: "sec" };
+	const now = 1_800_100_000; // beyond the previous test's cache lifetime, so the JWKS is fetched again
+	const tokenUrl = "https://auth.openai.com/api/accounts/oauth/token";
+	const jwksUrl = "https://auth.openai.com/.well-known/jwks.json";
+	const pair = await crypto.subtle.generateKey(
+		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+		true, ["sign", "verify"],
+	) as CryptoKeyPair;
+	const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+	const idToken = await signedJwt({ iss: "https://auth.openai.com", aud: "app_1", sub: "user-abc", exp: now + 600, iat: now, nonce: "n1" }, pair.privateKey);
+	const huge = JSON.stringify({ keys: [{ ...jwk, kid: "test-key", use: "sig", alg: "RS256" }], padding: "x".repeat(300 * 1024) });
+	const fetcher = (async (url: string | URL | Request) => {
+		const address = String(url);
+		if (address === tokenUrl) return Response.json({ id_token: idToken });
+		if (address === jwksUrl) return new Response(huge, { headers: { "content-type": "application/json" } });
+		throw new Error("Unexpected provider URL");
+	}) as typeof fetch;
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, fetcher, now), /too large/);
+});
 test("GitHub sign-in: numeric user ID from /user, nothing else", async () => {
 	const env = { GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "sec" };
 	const calls: string[] = [];
 	const fake = (user: unknown, status = 200) => (async (url: string | URL | Request, init?: RequestInit) => {
 		calls.push(String(url));
+		assert.equal(init!.redirect, "error");
+		assert.ok(init!.signal instanceof AbortSignal);
 		if (String(url).includes("access_token")) {
 			assert.equal((init!.body as URLSearchParams).get("client_secret"), "sec");
 			return Response.json({ access_token: "gho_x", token_type: "bearer" });
