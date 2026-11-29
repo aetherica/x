@@ -8,7 +8,8 @@
 
 export type ModelPreference =
 	| { mode: "dynamic" }
-	| { mode: "pinned"; modelId: string };
+	| { mode: "pinned"; modelId: string }
+	| { mode: "preferred"; displayNames: readonly string[] };
 
 export interface ModelCapabilities {
 	modalities: readonly ("text" | "image" | "audio" | "video" | "document")[];
@@ -22,6 +23,7 @@ export interface ModelCapabilities {
 export interface ModelCandidate {
 	id: string;
 	provider: string;
+	displayName?: string;
 	capabilities: ModelCapabilities;
 	status: "available" | "degraded" | "unavailable" | "deprecated";
 	/** Provider-reported metadata timestamp; discovery freshness is checked by the caller. */
@@ -75,21 +77,18 @@ export interface AdminModelPolicy {
 	updatedBy: string;
 }
 
-export const DEFAULT_ADMIN_PREFERENCE: ModelPreference = { mode: "pinned", modelId: "anthropic/claude-opus-5.5" };
+export const DEFAULT_ADMIN_PREFERENCE: ModelPreference = { mode: "preferred", displayNames: ["Fable 5.2", "Claude Opus 5.5"] };
 export const DEFAULT_USER_PREFERENCE: ModelPreference = { mode: "dynamic" };
 
 /**
  * Fable 5.2 is a preferred admin default only if discovery confirms it is usable.
  * This preference list is an ordered hint, not a fabricated catalog entry.
  */
-export const ADMIN_DEFAULT_DISCOVERY_PREFERENCE = [
-	"fable/fable-5.2",
-	"anthropic/claude-opus-5.5",
-] as const;
+export const ADMIN_DEFAULT_DISCOVERY_PREFERENCE = ["Fable 5.2", "Claude Opus 5.5"] as const;
 
 export function resolveAdminDefault(catalog: readonly ModelCandidate[]): ModelPreference {
-	for (const id of ADMIN_DEFAULT_DISCOVERY_PREFERENCE) {
-		const candidate = catalog.find((m) => m.id === id && m.status === "available");
+	for (const displayName of ADMIN_DEFAULT_DISCOVERY_PREFERENCE) {
+		const candidate = catalog.find((m) => m.displayName?.toLowerCase() === displayName.toLowerCase() && m.status === "available");
 		if (candidate) return { mode: "pinned", modelId: candidate.id };
 	}
 	// Preserve the requested Opus preference even if it is not currently discoverable.
@@ -169,6 +168,13 @@ export function selectModel(
 	task: TaskProfile,
 	constraints: RoutingConstraints = {},
 ): ModelSelection | null {
+	if (preference.mode === "preferred") {
+		for (const displayName of preference.displayNames) {
+			const preferred = catalog.find((m) => m.displayName?.toLowerCase() === displayName.toLowerCase() && usable(m, task, constraints));
+			if (preferred) return { model: preferred, reason: ["admin-default-preference", "catalog-confirmed", "capability-compatible", "available"], score: Number.POSITIVE_INFINITY };
+		}
+		return null;
+	}
 	if (preference.mode === "pinned") {
 		const pinned = catalog.find((m) => m.id === preference.modelId);
 		if (!pinned || !usable(pinned, task, constraints)) return null;
