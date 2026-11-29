@@ -54,9 +54,8 @@ export function googleTokenRequestBody(o: { code: string; clientId: string; clie
 }
 
 /**
- * Reads an ID token returned by a provider's token endpoint. The token came straight from the provider
- * over TLS in exchange for our client secret, so OpenID Connect Core 3.1.3.7 allows skipping the
- * signature check; issuer, audience, authorized party, expiry and nonce are still checked.
+ * Parses and validates OIDC claims after providers.ts has verified the token signature against the
+ * issuer's JWKS. This function alone is not an authentication decision.
  */
 export function parseIdToken(idToken: string, o: { issuers: readonly string[]; clientId: string; nowSeconds: number; expectedNonce?: string }): { sub: string } {
 	const { clientId, nowSeconds, expectedNonce } = o;
@@ -75,10 +74,11 @@ export function parseIdToken(idToken: string, o: { issuers: readonly string[]; c
 	// OIDC Core 3.1.3.7: with several audiences, azp must be present and be this client.
 	if (Array.isArray(aud) && aud.length > 1 && claims.azp !== clientId) throw new Error("ID token authorized party mismatch");
 	if (claims.azp !== undefined && claims.azp !== clientId) throw new Error("ID token authorized party mismatch");
-	if (typeof claims.exp !== "number" || claims.exp + 60 < nowSeconds) throw new Error("ID token expired");
-	if (typeof claims.iat === "number" && claims.iat > nowSeconds + 300) throw new Error("ID token issued in the future");
+	if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp + 60 < nowSeconds) throw new Error("ID token expired");
+	if (typeof claims.iat !== "number" || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 300) throw new Error("ID token issued in the future");
+	if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || claims.nbf > nowSeconds + 60)) throw new Error("ID token is not yet valid");
 	if (expectedNonce !== undefined && claims.nonce !== expectedNonce) throw new Error("ID token nonce mismatch");
-	if (typeof claims.sub !== "string" || claims.sub === "") throw new Error("ID token has no subject");
+	if (typeof claims.sub !== "string" || claims.sub === "" || claims.sub.length > 255) throw new Error("ID token has no valid subject");
 	return { sub: claims.sub };
 }
 
