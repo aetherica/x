@@ -28,13 +28,6 @@ export interface LinkedIdentity { provider: ProviderId; created_at: string; last
 
 export const identityKey = (provider: ProviderId, subject: string) => `${provider}:${subject}`;
 
-function changedRows(result: unknown): number {
-	if (!result || typeof result !== "object") return 0;
-	const value = result as { meta?: { changes?: unknown }; changes?: unknown };
-	const changes = value.meta?.changes ?? value.changes;
-	return typeof changes === "number" ? changes : 0;
-}
-
 export class AccountError extends Error {}
 
 export class AccountRegistry {
@@ -98,23 +91,26 @@ export class AccountRegistry {
 		const id = await this.accountId(owner);
 		if (!id) throw new AccountError("Your account was not found. Sign in again.");
 		const now = this.now();
-		// One conditional INSERT makes the identity-ownership and one-provider-per-account checks
-		// atomic. Separate SELECT-then-INSERT checks can race and link two accounts or two identities
-		// of the same provider to one account.
-		const inserted = await this.db.prepare(`INSERT INTO identities (provider, subject, account_id, created_at, last_login_at)
-			SELECT ?, ?, ?, ?, ?
-			WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)
-			AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ? AND provider = ?)`)
-			.bind(provider, subject, id, now, now, provider, subject, id, provider).run();
-		if (changedRows(inserted) > 0) return "linked";
+		// Lock the account row and insert conditionally in one transaction. The lock serializes
+		// concurrent links for one account on both SQLite/D1 and PostgreSQL; INSERT OR IGNORE also
+		// handles the same provider identity being claimed by two different accounts concurrently.
+		await this.db.batch([
+			this.db.prepare("UPDATE accounts SET id = id WHERE id = ?").bind(id),
+			this.db.prepare(`INSERT OR IGNORE INTO identities (provider, subject, account_id, created_at, last_login_at)
+				SELECT ?, ?, ?, ?, ?
+				WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?)
+				AND NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)
+				AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ? AND provider = ?)`)
+				.bind(provider, subject, id, now, now, id, provider, subject, id, provider),
+		]);
 		const existing = await this.db.prepare("SELECT account_id FROM identities WHERE provider = ? AND subject = ?").bind(provider, subject).first<{ account_id: string }>();
 		if (existing) {
-			if (existing.account_id === id) return "already_linked";
+			if (existing.account_id === id) return "linked";
 			throw new AccountError("That sign-in already belongs to a different Aetherica account. Sign in with it to use that account; accounts are not merged.");
 		}
 		const sameProvider = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
 		if (sameProvider) throw new AccountError("This account already has a sign-in of that kind. Remove it first to use a different one.");
-		throw new AccountError("Could not link that sign-in method. Retry the operation.");
+		throw new AccountError("Could not link that sign-in method. The account may have been deleted; sign in again.");
 	}
 
 	/** Removes a sign-in method; the last one cannot be removed (the account would be unreachable). */
@@ -122,14 +118,17 @@ export class AccountRegistry {
 		if (!this.db) throw new AccountError("Linking sign-in methods is not available on this server.");
 		const id = await this.accountId(owner);
 		if (!id) throw new AccountError("Your account was not found. Sign in again.");
-		// The count guard belongs in the DELETE statement itself. A separate COUNT followed by
-		// DELETE lets two concurrent unlink requests both observe two identities and remove both.
-		const deleted = await this.db.prepare(`DELETE FROM identities
-			WHERE account_id = ? AND provider = ?
-			AND (SELECT COUNT(*) FROM identities WHERE account_id = ?) > 1`).bind(id, provider, id).run();
-		if (changedRows(deleted) > 0) return;
+		// Lock the account row before counting and deleting. The transaction-level lock prevents
+		// two concurrent requests from each observing two identities and removing both (including
+		// PostgreSQL READ COMMITTED, where separate DELETE statements could otherwise race).
+		await this.db.batch([
+			this.db.prepare("UPDATE accounts SET id = id WHERE id = ?").bind(id),
+			this.db.prepare(`DELETE FROM identities
+				WHERE account_id = ? AND provider = ?
+				AND (SELECT COUNT(*) FROM identities WHERE account_id = ?) > 1`).bind(id, provider, id),
+		]);
 		const linked = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
-		if (!linked) throw new AccountError("That sign-in method is not linked to this account.");
+		if (!linked) return;
 		const count = await this.db.prepare("SELECT COUNT(*) AS n FROM identities WHERE account_id = ?").bind(id).first<{ n: number }>();
 		if (!count || count.n <= 1) throw new AccountError("This is your only sign-in method, so it cannot be removed.");
 		throw new AccountError("Could not unlink that sign-in method. Retry the operation.");
