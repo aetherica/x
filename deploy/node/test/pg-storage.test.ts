@@ -7,10 +7,12 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import pg from "pg";
 import { ACCOUNT_DELETE_CONFIRMATION } from "../../cloudflare-ts/src/engine.ts";
 import { PgKv } from "../pg-kv.ts";
 import { SCHEMA, assertSchema, migrate, MIGRATIONS } from "../pg-migrations.ts";
 import { oauthUserIdOf } from "../pg-owners.ts";
+import { parseDatabaseSettings } from "../pg-config.ts";
 import { kvConformance } from "./kv-conformance.ts";
 import { SECRET, freshDatabase, op, ownerStore, pgSkip, type TestDb } from "./pg-helpers.ts";
 
@@ -262,4 +264,17 @@ t("migrations: concurrent runs apply once; the server refuses missing, changed o
 	await d.pool.query(`UPDATE ${SCHEMA}.schema_migrations SET checksum = $1 WHERE version = 1`, [(await import("../pg-migrations.ts")).checksum(MIGRATIONS[0]!)]);
 	await d.pool.query(`INSERT INTO ${SCHEMA}.schema_migrations(version, name, checksum) VALUES(99, 'future', repeat('a', 64))`);
 	await assert.rejects(assertSchema(d.pool), /newer than this release/);
+});
+
+t("pool settings apply statement_timeout on every connection (no connect-time SET)", async () => {
+	const d = await db();
+	const settings = parseDatabaseSettings({ DATABASE_URL: d.url, DATABASE_SSL: "disable" } as NodeJS.ProcessEnv, false);
+	const pool = new pg.Pool(settings.pool);
+	pool.on("error", () => {});
+	try {
+		assert.equal((await pool.query("SHOW statement_timeout")).rows[0].statement_timeout, "15s");
+		assert.equal((await pool.query("SHOW application_name")).rows[0].application_name, "aetherica-node");
+	} finally {
+		await pool.end();
+	}
 });

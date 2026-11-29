@@ -109,9 +109,10 @@ async function openStorage(config: NodeConfig, hooks?: PgOwnerOptions["hooks"]):
 			accounts: sqliteAccountsDb(join(config.dataDir, "accounts.sqlite")),
 		};
 	}
+	// statement_timeout and query_timeout come from pg-config.ts, so no connect-time SET races
+	// the first query or gets lost when a transaction pooler reuses a server connection.
 	const pool = new pg.Pool(s.db.pool);
 	pool.on("error", (e) => log("rigorx_error", { where: "pg_pool", error: e.message })); // idle-client errors must not crash the process
-	pool.on("connect", (client) => { client.query("SET statement_timeout = 15000").catch(() => {}); });
 	try {
 		await assertSchema(pool);
 	} catch (e) {

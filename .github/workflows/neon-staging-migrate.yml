@@ -49,4 +49,5 @@ jobs:
       - name: Grant least-privilege runtime access
         env:
           DATABASE_URL: ${{ secrets.NEON_STAGING_DATABASE_URL }}
+          DATABASE_CA_CERT: ${{ secrets.NEON_STAGING_DATABASE_CA_CERT }}
         run: node deploy/node/neon-staging-access.mjs

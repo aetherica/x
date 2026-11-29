@@ -90,7 +90,7 @@ tests in `test/`:
   eventually consistent).
 - **Cold starts** on sleeping hosts add seconds to the first request; MCP clients may time out once.
 
-## PostgreSQL storage (`STORAGE=postgres`, for example Supabase)
+## PostgreSQL storage (`STORAGE=postgres`: Neon, Supabase, or any PostgreSQL 14+)
 
 Persistent storage for hosts without a disk. The engine stays synchronous and identical to the
 Durable Object code; each owner's whole SQLite database is stored as one row (a snapshot).
@@ -133,12 +133,62 @@ secret only when no rows under it remain. Losing the secret makes all rows unrea
 exceed it is refused (`STORAGE_LIMIT`) and nothing is saved. Each write uploads the whole
 snapshot, so this design suits staging and small accounts, not large ones.
 
+**Endpoints: direct and pooled** (`pg-config.ts`):
+
+- Any PostgreSQL 14+ endpoint works. A **direct** endpoint connects straight to PostgreSQL; a
+  **pooled** endpoint sits behind a transaction pooler (Neon's `-pooler` host, Supabase's port
+  6543). The runtime is compatible with both: every write is one multi-statement transaction with
+  a transaction-scoped advisory lock (`pg_advisory_xact_lock`), and queries use unnamed prepared
+  statements. There is no session-level `SET` on connect, so a pooler that reuses a server
+  connection cannot change behaviour between transactions.
+- **Migrations must use a direct endpoint** (or Supabase's session pooler on 5432): `migrate.ts`
+  takes a session-level advisory lock, which a transaction pooler does not preserve. The command
+  refuses a transaction-pooled endpoint with exit 78 and names the direct alternative.
+- **Neon:** copy the connection string from Connect. The direct host is
+  `ep-<id>.<region>.aws.neon.tech`; the pooled host adds `-pooler` before the region
+  (`ep-<id>-pooler.<region>.aws.neon.tech`). Both use port 5432. Use the direct string for
+  migrations and the pooled string for the server.
+- **Supabase:** the direct host is `db.<ref>.supabase.co` on port 5432; the shared session pooler
+  is `aws-<n>-<region>.pooler.supabase.com:5432`; the shared transaction pooler is the same host
+  on port 6543, and the dedicated transaction pooler is `db.<ref>.supabase.co:6543`. Use the
+  direct host or the session pooler for migrations.
+- **IPv6:** Supabase's free-plan direct host is IPv6-only. The startup log warns; use the pooled
+  endpoint from an IPv4-only host. Neon's direct and pooled endpoints are reachable over IPv4.
+
+**TLS** (`pg-config.ts`):
+
+- Mandatory, with certificate chain and host name verification (`rejectUnauthorized: true`,
+  `servername` set to the host for a DNS name). An IP literal is left without `servername` (RFC
+  6066 forbids IP SNI), and the driver verifies the certificate against the connection host. A
+  URL `sslmode` never weakens this: `require`, `verify-ca` and `verify-full` all end up fully
+  verified, and `prefer`, `allow` and `no-verify` are refused.
+- `DATABASE_CA_CERT` supplies the provider's CA as PEM text (or a readable file path) when it is
+  not publicly trusted. Supabase uses its own CA (Database Settings -> SSL Configuration). Neon
+  uses a publicly trusted CA, so leave `DATABASE_CA_CERT` unset there.
+- `DATABASE_SSL=disable` is accepted only for a localhost database outside production.
+
+**Pool and timeouts:**
+
+- `DATABASE_POOL_MAX` (default 5, maximum 20).
+- `statement_timeout` 15 s on direct endpoints (sent as a connection startup parameter). Pooled
+  endpoints (Neon's `-pooler` host, Supabase's shared pooler on 5432/6543, and Supabase's
+  dedicated pooler `db.<ref>.supabase.co:6543`) reject that startup option, so they omit the
+  server-side setting and rely on `query_timeout` 20 s (client side). Use the direct endpoint when
+  a server-side statement timeout is required. There is no connect-time `SET`, which would race
+  the first query and is lost when a transaction pooler reuses a server connection.
+- The pool closes on shutdown after in-flight requests finish.
+
+**Secrets:** `DATABASE_URL` and the owner key secrets are never logged or passed to the
+application. The startup log shows only host, port, TLS mode, pool size and endpoint kind.
+
 **Schema and privileges** (`pg-migrations.ts`):
 
-- Tables live in the private schema `rigorx_private`: `owners`, `owner_tombstones`, `kv` and
-  `schema_migrations`.
-- This schema is not exposed by Supabase's Data API. All privileges are revoked from `PUBLIC`,
-  `anon`, `authenticated` and `service_role`, and row-level security is enabled with no policies.
+- Tables live in the private schema `rigorx_private`: `owners`, `owner_tombstones`, `kv`,
+  `schema_migrations`, `accounts` and `identities`.
+- Row-level security is enabled on every table and no policy exists by default. All privileges are
+  revoked from `PUBLIC` and from Supabase's API roles (`anon`, `authenticated`, `service_role`)
+  when those roles exist. On Neon staging, `neon-staging-access.mjs` adds an explicit policy only
+  for the dedicated runtime role `x_staging_app`; `PUBLIC` and API roles stay revoked.
 - Only the role the server connects as can read or write.
 - Migrations run only by the explicit command, under an advisory lock. The server checks versions
   and checksums at startup and refuses to start (exit 78) on a missing, changed or newer schema:
@@ -151,33 +201,21 @@ docker run --rm --env-file deploy/node/.env aetherica-node node --import ./deplo
 
 **Startup messages.** A configuration problem stops the server with exit 78 and a message naming
 what to change: a leftover `[YOUR-PASSWORD]`, a `…` or curly quote copied from an example, a
-`DATABASE_URL=` prefix or quotes, an unencoded password, or the transaction pooler port. A failure to
-reach the database is logged with a `hint`: IPv6-only direct host, unknown host name, wrong pooler
-cluster or user (`Tenant or user not found`), wrong password, TLS verification (CA certificate),
-refused connection or a paused project. Configuration warnings are logged before connecting.
+`DATABASE_URL=` prefix or quotes, an unencoded password, or a malformed host. A failure to reach
+the database is logged with a `hint`: IPv6-only direct host, unknown host name, a pooler that does
+not know the project or user (`Tenant or user not found`), wrong password, TLS verification (CA
+certificate), refused connection, or a paused/scaled-to-zero project. Configuration warnings are
+logged before connecting.
 
-**Connection** (`pg-config.ts`):
+**Provider notes:**
 
-- **Pooler mode:** use Supabase's **session pooler** (`aws-…-<region>.pooler.supabase.com:5432`,
-  user `postgres.<project-ref>`). The **transaction pooler (port 6543) is refused**: each write
-  needs one session for a multi-statement transaction with an advisory transaction lock.
-- **Direct host:** the direct host `db.<ref>.supabase.co` is IPv6-only on the free plan. A warning
-  is printed; use it only from hosts with IPv6.
-- **TLS:** mandatory, with certificate and hostname verification. Set `DATABASE_CA_CERT` to
-  Supabase's CA certificate (Dashboard → Database Settings → SSL Configuration), as PEM text.
-- **Plain connections:** `DATABASE_SSL=disable` is accepted only for a localhost database outside
-  production.
-- **Pool:** `DATABASE_POOL_MAX` (default 5, maximum 20). There is a 15 s statement timeout, and the
-  pool closes on shutdown after in-flight requests finish.
-- **Secrets:** `DATABASE_URL` and the secrets are never logged or passed to the application. The
-  startup log shows only host, port, TLS mode and pool size.
-
-**Supabase free plan notes:**
-
-- A project with no activity for 7 days is paused. Database calls then fail until it is resumed in
-  the dashboard.
-- There are no downloadable backups or point-in-time recovery: treat this as staging data.
-- Deleted rows remain in PostgreSQL's storage until vacuumed.
+- **Neon:** free projects scale to zero, so the first connection after idle can take a moment
+  (the connection timeout is 10 s). Use the direct endpoint for migrations and the pooled endpoint
+  for the server. No CA file is normally needed.
+- **Supabase:** a free project with no activity for 7 days is paused; database calls fail until it
+  is resumed in the dashboard. There are no downloadable backups or point-in-time recovery on the
+  free plan: treat this as staging data. Deleted rows remain in PostgreSQL's storage until
+  vacuumed.
 
 ## Tests
 
