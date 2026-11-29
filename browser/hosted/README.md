@@ -20,4 +20,10 @@ The hosted browser is a separate Cloudflare Worker and a separate OAuth-protecte
 6. Browser evidence tests (status/content type/redirect chain/hash), screenshot/download sandbox tests.
 7. Deploy to staging only after owner approval; production deployment is a separate explicit decision.
 
-**Current state:** architecture recorded only. Worker source, OAuth integration, Durable Objects and real hosted-browser tests remain unimplemented.
+## Multi-host plan (owner request, 2026-11-29)
+Run the same browser on several hosts at once and spread work dynamically, rather than on one host.
+- `browser/core/dispatcher.ts` (done, tested): one `BrowserEngine` over many backends. A session stays on the backend that opened it; independent URLs (`openMany`) run on all healthy backends in parallel within each backend's own limit; infrastructure failures fail over with exponential cooldown; BLOCKED / NEEDS_HUMAN are never retried elsewhere; per-site pacing is shared across all backends, so spreading never raises the rate one site sees.
+- Backends, each a separate step with its own gates above: Cloudflare Browser Rendering (Worker), Render (Docker, Firefox + GeckoDriver; needs more than the free 512 MB), Vercel Sandbox, and the local GeckoDriver engine.
+- Not yet: the remote-backend HTTP adapter, the hosted MCP endpoint and its OAuth, and any deployment.
+
+**Current state:** dispatcher implemented; hosted backends not implemented. Worker source, OAuth integration, Durable Objects and real hosted-browser tests remain unimplemented.
