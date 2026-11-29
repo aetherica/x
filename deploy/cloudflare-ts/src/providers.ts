@@ -117,10 +117,10 @@ function decodeBase64Url(value: string): Uint8Array {
 
 function parseMaxAge(value: string | null): number {
 	if (!value) return 300;
-	if (/\bno-store\b/i.test(value)) return 0;
+	if (/\b(?:no-store|no-cache)\b/i.test(value)) return 0;
 	const match = /(?:^|,)\s*max-age=(\d+)/i.exec(value);
 	if (!match) return 300;
-	return Math.max(60, Math.min(3600, Number(match[1])));
+	return Math.max(0, Math.min(3600, Number(match[1])));
 }
 
 async function loadJwks(url: string, fetcher: typeof fetch, nowSeconds: number, force = false): Promise<CachedJwks> {
