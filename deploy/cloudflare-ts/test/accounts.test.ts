@@ -62,6 +62,27 @@ test("unlinking keeps at least one sign-in; deleting the account frees its ident
 	assert.equal(await reg.unlimited("github:7"), false);
 });
 
+test("concurrent unlink requests cannot remove the final sign-in method", async () => {
+	const reg = new AccountRegistry(d1());
+	const owner = await reg.signIn("google", "concurrent-unlink");
+	await reg.link(owner, "github", "concurrent-unlink");
+	const results = await Promise.allSettled([reg.unlink(owner, "google"), reg.unlink(owner, "github")]);
+	assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+	const identities = await reg.identities(owner);
+	assert.equal(identities.length, 1);
+	const rejected = results.find((result) => result.status === "rejected");
+	assert.ok(rejected && rejected.status === "rejected" && rejected.reason instanceof AccountError);
+	assert.match((rejected as PromiseRejectedResult).reason.message, /only sign-in method/);
+});
+
+test("concurrent links cannot attach two identities from the same provider", async () => {
+	const reg = new AccountRegistry(d1());
+	const owner = await reg.signIn("google", "concurrent-link");
+	const results = await Promise.allSettled([reg.link(owner, "github", "github-a"), reg.link(owner, "github", "github-b")]);
+	assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+	assert.equal((await reg.identities(owner)).filter((identity) => identity.provider === "github").length, 1);
+});
+
 test("without the D1 binding every identity is its own account and linking is refused", async () => {
 	const reg = new AccountRegistry(null);
 	assert.equal(reg.linkingAvailable, false);
