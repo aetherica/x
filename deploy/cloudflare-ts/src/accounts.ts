@@ -90,6 +90,13 @@ export class AccountRegistry {
 		if (!this.db) throw new AccountError("Linking sign-in methods is not available on this server.");
 		const id = await this.accountId(owner);
 		if (!id) throw new AccountError("Your account was not found. Sign in again.");
+		const existing = await this.db.prepare("SELECT account_id FROM identities WHERE provider = ? AND subject = ?").bind(provider, subject).first<{ account_id: string }>();
+		if (existing) {
+			if (existing.account_id === id) return "already_linked";
+			throw new AccountError("That sign-in already belongs to a different Aetherica account. Sign in with it to use that account; accounts are not merged.");
+		}
+		const sameProvider = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
+		if (sameProvider) throw new AccountError("This account already has a sign-in of that kind. Remove it first to use a different one.");
 		const now = this.now();
 		// Lock the account row and insert conditionally in one transaction. The lock serializes
 		// concurrent links for one account on both SQLite/D1 and PostgreSQL; INSERT OR IGNORE also
