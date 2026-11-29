@@ -15,7 +15,7 @@ export class DatabaseConfigError extends Error {}
 export interface DatabaseSettings {
 	pool: PoolConfig;
 	/** Safe to log: no user, password or database name. */
-	summary: { host: string; port: number; tls: "verify-full" | "disabled"; ca: "custom" | "system" | "none"; pool_max: number };
+	summary: { host: string; port: number; tls: "verify-full" | "disabled"; ca: "custom" | "system" | "none"; pool_max: number; timeout: "server" | "client" };
 	warnings: string[];
 }
 
@@ -73,6 +73,11 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 	// Supabase signs its database certificates with its own root CA, which no system store has: without
 	// DATABASE_CA_CERT the first connection fails with SELF_SIGNED_CERT_IN_CHAIN. Say so before connecting.
 	if (!disable && !ca && /\.supabase\.(com|co)$/i.test(host)) warnings.push("DATABASE_CA_CERT is not set but the host is Supabase, whose certificates are signed by Supabase's own root CA: the connection will fail with SELF_SIGNED_CERT_IN_CHAIN. Set DATABASE_CA_CERT (Supabase: Database Settings -> SSL Configuration -> Download certificate) as an environment variable on this service");
+	// PgBouncer (Neon's -pooler host, Supabase's pooler host) rejects the `options` startup
+	// parameter, including the statement_timeout setting. Keep the client-side query_timeout and
+	// tell the operator how to get a server-side statement_timeout.
+	const pooled = /(?:^|[.-])pooler(?:[.-]|$)/i.test(host);
+	if (pooled) warnings.push("DATABASE_URL uses a pooled PgBouncer connection, which does not accept the statement_timeout startup option: only the client-side query_timeout applies. Use the unpooled/direct connection string for a server-side statement_timeout");
 	const pool: PoolConfig = {
 		host,
 		port,
@@ -85,11 +90,11 @@ export function parseDatabaseSettings(env: NodeJS.ProcessEnv, production: boolea
 		query_timeout: 20_000,
 		application_name: "aetherica-node",
 		// Set at connection startup, so no query races the first one on a new client.
-		options: "-c statement_timeout=15000",
+		...(pooled ? {} : { options: "-c statement_timeout=15000" }),
 		// Full verification: certificate chain (against DATABASE_CA_CERT or the system store) and hostname.
 		ssl: disable ? false : { rejectUnauthorized: true, servername: host, ...(ca ? { ca } : {}) },
 	};
-	return { pool, summary: { host, port, tls: disable ? "disabled" : "verify-full", ca: disable ? "none" : ca ? "custom" : "system", pool_max: max }, warnings };
+	return { pool, summary: { host, port, tls: disable ? "disabled" : "verify-full", ca: disable ? "none" : ca ? "custom" : "system", pool_max: max, timeout: pooled ? "client" : "server" }, warnings };
 }
 
 /**

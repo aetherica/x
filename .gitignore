@@ -13,6 +13,11 @@ node_modules/
 .dev.vars
 .dev.vars.*
 
+# Generated Vercel function bundle (deploy/vercel/build.mjs)
+deploy/vercel/dist/
+api/index.js
+api/index.js.map
+
 # Editors and OS
 .DS_Store
 .idea/

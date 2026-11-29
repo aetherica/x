@@ -23,15 +23,12 @@ import { createApp, type AppEnv, type Platform, type RequestContext } from "../c
 import { ConfigError, loadConfig, type NodeConfig } from "./config.ts";
 import pg from "pg";
 import { SqliteKv } from "./kv.ts";
-import { OwnerStorage } from "./owners.ts";
-import { PgKv } from "./pg-kv.ts";
-import { PgOwnerStore, type PgOwnerOptions } from "./pg-owners.ts";
-import { SchemaError, assertSchema } from "./pg-migrations.ts";
+import type { PgOwnerOptions } from "./pg-owners.ts";
+import { SchemaError } from "./pg-migrations.ts";
 import { createGuardedFetch } from "./guarded-fetch.ts";
 import { createTorFetch } from "./tor-fetch.ts";
-import { pgAccountsDb, sqliteAccountsDb } from "./accounts-db.ts";
+import { openStorage, type KvStore, type OwnerStore } from "./storage.ts";
 import { storageErrorHint } from "./pg-config.ts";
-import type { SqlDatabase } from "../cloudflare-ts/src/accounts.ts";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../cloudflare-ts/public/", import.meta.url));
 /** The paths the Worker's asset layer serves before the application (wrangler.jsonc run_worker_first). */
@@ -39,9 +36,6 @@ const STATIC_PATH = /^\/(icon-\d+\.png|favicon\.ico)$/;
 const STATIC_TYPES: Record<string, string> = { png: "image/png", ico: "image/vnd.microsoft.icon" };
 
 type NodeEnv = AppEnv & Record<string, unknown>;
-
-export type KvStore = SqliteKv | PgKv;
-export type OwnerStore = OwnerStorage | PgOwnerStore;
 
 export interface RunningServer {
 	server: Server;
@@ -96,32 +90,6 @@ async function writeResponse(res: ServerResponse, response: Response): Promise<v
 		res.on("close", () => done());
 		body.pipe(res);
 	});
-}
-
-/** Opens the configured storage. PostgreSQL: checks the schema first and refuses to start on a mismatch. */
-async function openStorage(config: NodeConfig, hooks?: PgOwnerOptions["hooks"]): Promise<{ kv: KvStore; owners: OwnerStore; pool: pg.Pool | null; accounts: SqlDatabase & { close?(): void } }> {
-	const s = config.storage;
-	if (s.kind === "sqlite") {
-		return {
-			kv: new SqliteKv(join(config.dataDir, "oauth-kv.sqlite")),
-			owners: new OwnerStorage(config.dataDir, config.appVars),
-			pool: null,
-			accounts: sqliteAccountsDb(join(config.dataDir, "accounts.sqlite")),
-		};
-	}
-	const pool = new pg.Pool(s.db.pool);
-	pool.on("error", (e) => log("rigorx_error", { where: "pg_pool", error: e.message })); // idle-client errors must not crash the process
-	try {
-		await assertSchema(pool);
-	} catch (e) {
-		await pool.end().catch(() => {});
-		throw e;
-	}
-	const owners = new PgOwnerStore(pool, {
-		dataDir: config.dataDir, limits: config.appVars, secret: s.ownerKeySecret, previousSecret: s.previousOwnerKeySecret,
-		maxSnapshotBytes: s.maxSnapshotBytes, maxAttempts: s.maxAttempts, ...(hooks ? { hooks } : {}),
-	});
-	return { kv: new PgKv(pool), owners, pool, accounts: pgAccountsDb(pool) };
 }
 
 export async function startServer(config: NodeConfig, deps: { fetcher?: typeof fetch; overlayFetcher?: typeof fetch; kv?: SqliteKv; hooks?: PgOwnerOptions["hooks"] } = {}): Promise<RunningServer> {

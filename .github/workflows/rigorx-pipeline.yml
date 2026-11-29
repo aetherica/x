@@ -163,6 +163,12 @@ jobs:
           RIGORX_NET_TESTS: "1"
           PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
         run: node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-timeout=120000 deploy/node/test/*.test.ts
+      - name: "Vercel adapter: install the function build dependency"
+        run: npm ci --no-audit --no-fund
+      - name: "Vercel adapter: bundle the fetch handler for the Vercel Node runtime"
+        run: npm run vercel-build
+      - name: "Vercel adapter: /health, OAuth metadata, authenticated /mcp, body limit, static assets"
+        run: node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-timeout=120000 deploy/vercel/test/*.test.ts
       - name: "Portable Node runtime: the Worker's auth probe, unchanged, against node:http"
         working-directory: deploy/cloudflare-ts
         run: node test/integration/auth-probe.mjs --node

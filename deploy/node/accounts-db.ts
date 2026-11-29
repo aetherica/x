@@ -7,15 +7,21 @@
 // Statements are the registry's own SQLite-dialect SQL; the PostgreSQL adapter translates the three
 // constructs it uses (placeholders, INSERT OR IGNORE, table names) and nothing else, and the shared
 // registry tests run against both adapters.
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Pool, PoolClient, QueryResult } from "pg";
 import pg from "pg";
 import type { SqlDatabase, SqlStatement } from "../cloudflare-ts/src/accounts.ts";
 import { SCHEMA } from "./pg-migrations.ts";
 
-const D1_MIGRATIONS = fileURLToPath(new URL("../cloudflare-ts/migrations/accounts/", import.meta.url));
+// The module-relative path works when running from source and in the Docker image. A bundled Vercel
+// function moves import.meta.url to api/index.js, so fall back to the project-root copy there.
+const D1_MIGRATIONS = (() => {
+	const fromModule = fileURLToPath(new URL("../cloudflare-ts/migrations/accounts/", import.meta.url));
+	return existsSync(fromModule) ? fromModule : join(process.cwd(), "deploy/cloudflare-ts/migrations/accounts");
+})();
 
 interface Bound extends SqlStatement {
 	readonly sql: string;
@@ -34,7 +40,7 @@ export function sqliteAccountsDb(path: string): SqlDatabase & { close(): void } 
 		if (i < applied) return;
 		db.exec("BEGIN");
 		try {
-			db.exec(readFileSync(D1_MIGRATIONS + file, "utf8"));
+			db.exec(readFileSync(join(D1_MIGRATIONS, file), "utf8"));
 			db.exec(`PRAGMA user_version = ${i + 1}`);
 			db.exec("COMMIT");
 		} catch (e) {

@@ -167,8 +167,10 @@ refused connection or a paused project. Configuration warnings are logged before
   Supabase's CA certificate (Dashboard → Database Settings → SSL Configuration), as PEM text.
 - **Plain connections:** `DATABASE_SSL=disable` is accepted only for a localhost database outside
   production.
-- **Pool:** `DATABASE_POOL_MAX` (default 5, maximum 20). There is a 15 s statement timeout, and the
-  pool closes on shutdown after in-flight requests finish.
+- **Pool:** `DATABASE_POOL_MAX` (default 5, maximum 20). Direct hosts get a 15 s server-side
+  statement timeout; pooled PgBouncer hosts (Neon `-pooler`, Supabase `pooler`) reject that startup
+  option, so they use the 20 s client-side `query_timeout` instead and log a warning. The pool closes
+  on shutdown after in-flight requests finish.
 - **Secrets:** `DATABASE_URL` and the secrets are never logged or passed to the application. The
   startup log shows only host, port, TLS mode and pool size.
 
