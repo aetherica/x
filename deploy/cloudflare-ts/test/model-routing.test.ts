@@ -50,9 +50,9 @@ describe("model routing policy", () => {
 	});
 
 	it("requires discovery to confirm Fable before preferring it for admins", () => {
-		const opus = model(ADMIN_DEFAULT_DISCOVERY_PREFERENCE[1]);
+		const opus = model("opaque-provider-model-1", { displayName: ADMIN_DEFAULT_DISCOVERY_PREFERENCE[1] });
 		assert.deepEqual(resolveAdminDefault([opus]), { mode: "pinned", modelId: opus.id });
-		const fable = model(ADMIN_DEFAULT_DISCOVERY_PREFERENCE[0]);
+		const fable = model("opaque-provider-model-2", { displayName: ADMIN_DEFAULT_DISCOVERY_PREFERENCE[0] });
 		assert.deepEqual(resolveAdminDefault([opus, fable]), { mode: "pinned", modelId: fable.id });
 		assert.deepEqual(resolveAdminDefault([]), DEFAULT_ADMIN_PREFERENCE);
 	});
