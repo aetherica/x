@@ -112,27 +112,62 @@ test("authorize URLs: PKCE everywhere, openid + nonce for OIDC, no scope for Git
 	assert.throws(() => authorizeUrl({}, "github", { origin: "https://x", state: "s", codeChallenge: "c" }), /not configured/);
 });
 
-const jwt = (claims: Record<string, unknown>) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+const signedJwt = async (claims: Record<string, unknown>, privateKey: CryptoKey, kid = "test-key") => {
+	const header = Buffer.from(JSON.stringify({ alg: "RS256", kid, typ: "JWT" })).toString("base64url");
+	const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+	const input = header + "." + payload;
+	const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(input));
+	return input + "." + Buffer.from(signature).toString("base64url");
+};
 
-test("ChatGPT sign-in: client_secret_basic, issuer/audience/nonce checked, subject returned", async () => {
+test("ChatGPT sign-in: client_secret_basic, JWKS signature and OIDC claims are verified", async () => {
 	const env = { OPENAI_CLIENT_ID: "app_1", OPENAI_CLIENT_SECRET: "sec" };
 	const now = 1_800_000_000;
-	let seen: { url: string; init: RequestInit } | null = null;
-	const ok = (claims: Record<string, unknown>) => (async (url: string | URL | Request, init?: RequestInit) => {
-		seen = { url: String(url), init: init! };
-		return Response.json({ id_token: jwt(claims) });
-	}) as typeof fetch;
+	const tokenUrl = "https://auth.openai.com/api/accounts/oauth/token";
+	const jwksUrl = "https://auth.openai.com/.well-known/jwks.json";
+	const pair = await crypto.subtle.generateKey(
+		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+		true, ["sign", "verify"],
+	) as CryptoKeyPair;
+	const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+	const jwks = { keys: [{ ...jwk, kid: "test-key", use: "sig", alg: "RS256" }] };
+	const fetchFor = async (claims: Record<string, unknown>, signingKey = pair.privateKey) => {
+		const idToken = await signedJwt(claims, signingKey);
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+			const address = String(url);
+			calls.push({ url: address, init });
+			if (address === tokenUrl) return Response.json({ id_token: idToken });
+			if (address === jwksUrl) return Response.json(jwks, { headers: { "cache-control": "public, max-age=300" } });
+			throw new Error("Unexpected provider URL");
+		}) as typeof fetch;
+		return { fetcher, calls };
+	};
 	const good = { iss: "https://auth.openai.com", aud: "app_1", sub: "user-abc", exp: now + 600, iat: now, nonce: "n1" };
-	const id = await exchangeCode(env, "openai", { origin: "https://x.example", code: "c", verifier: "v", nonce: "n1" }, ok(good), now);
+	const first = await fetchFor(good);
+	const id = await exchangeCode(env, "openai", { origin: "https://x.example", code: "c", verifier: "v", nonce: "n1" }, first.fetcher, now);
 	assert.deepEqual(id, { provider: "openai", subject: "user-abc" });
-	assert.equal(seen!.url, "https://auth.openai.com/api/accounts/oauth/token");
-	assert.equal((seen!.init.headers as Record<string, string>).Authorization, `Basic ${btoa("app_1:sec")}`);
-	assert.equal((seen!.init.body as URLSearchParams).get("client_secret"), null);
-	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, ok({ ...good, iss: "https://accounts.google.com" }), now), /issuer/);
-	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, ok({ ...good, nonce: "other" }), now), /nonce/);
-	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, ok({ ...good, aud: "app_2" }), now), /audience/);
-});
+	assert.equal(first.calls[0]!.url, tokenUrl);
+	assert.equal((first.calls[0]!.init!.headers as Record<string, string>).Authorization, "Basic " + btoa("app_1:sec"));
+	assert.equal((first.calls[0]!.init!.body as URLSearchParams).get("client_secret"), null);
+	assert.equal(first.calls[1]!.url, jwksUrl);
 
+	const wrongKey = await crypto.subtle.generateKey(
+		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+		true, ["sign", "verify"],
+	) as CryptoKeyPair;
+	const forged = await fetchFor(good, wrongKey.privateKey);
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, forged.fetcher, now), /signature/);
+	const wrongIssuer = await fetchFor({ ...good, iss: "https://accounts.google.com" });
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, wrongIssuer.fetcher, now), /issuer/);
+	const wrongNonce = await fetchFor({ ...good, nonce: "other" });
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, wrongNonce.fetcher, now), /nonce/);
+	const wrongAudience = await fetchFor({ ...good, aud: "app_2" });
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, wrongAudience.fetcher, now), /audience/);
+	const notYetValid = await fetchFor({ ...good, nbf: now + 120 });
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v", nonce: "n1" }, notYetValid.fetcher, now), /not yet valid/);
+	await assert.rejects(exchangeCode(env, "openai", { origin: "https://x", code: "c", verifier: "v" }, first.fetcher, now), /nonce/);
+});
 test("GitHub sign-in: numeric user ID from /user, nothing else", async () => {
 	const env = { GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "sec" };
 	const calls: string[] = [];
