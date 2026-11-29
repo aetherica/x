@@ -149,11 +149,11 @@ async function loadJwks(url: string, fetcher: typeof fetch, nowSeconds: number, 
 /** Verify the RS256 signature against the provider's published JWKS before trusting ID-token claims. */
 async function verifyIdTokenSignature(idToken: string, jwksUrl: string, fetcher: typeof fetch, nowSeconds: number): Promise<void> {
 	const parts = idToken.split(".");
-	if (parts.length !== 3) throw new Error("Malformed ID token");
+	if (parts.length !== 3 || idToken.length > 16 * 1024) throw new Error("Malformed ID token");
 	let header: Record<string, unknown>;
 	try { header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]!))) as Record<string, unknown>; }
 	catch { throw new Error("Malformed ID token header"); }
-	if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid || (header.typ !== undefined && header.typ !== "JWT") ||
+	if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid || header.kid.length > 128 || header.b64 === false || (header.typ !== undefined && header.typ !== "JWT") ||
 		(header.crit !== undefined && (!Array.isArray(header.crit) || header.crit.length > 0))) {
 		throw new Error("ID token uses an unsupported signing header");
 	}
