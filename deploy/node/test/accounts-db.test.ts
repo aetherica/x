@@ -59,6 +59,24 @@ function suite(label: string, make: () => Promise<SqlDatabase>, skip: string | f
 		assert.deepEqual(new Set(keys), new Set(["google:555"]));
 		assert.equal((await reg.identities("google:555")).length, 1);
 	});
+
+	t("concurrent links cannot attach two identities from the same provider", async (reg) => {
+		const owner = await reg.signIn("google", "link-race");
+		const results = await Promise.allSettled([reg.link(owner, "github", "github-a"), reg.link(owner, "github", "github-b")]);
+		assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+		assert.equal((await reg.identities(owner)).filter((identity) => identity.provider === "github").length, 1);
+	});
+
+	t("concurrent unlink requests cannot remove the final sign-in method", async (reg) => {
+		const owner = await reg.signIn("google", "unlink-race");
+		await reg.link(owner, "github", "unlink-race");
+		const results = await Promise.allSettled([reg.unlink(owner, "google"), reg.unlink(owner, "github")]);
+		assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+		assert.equal((await reg.identities(owner)).length, 1);
+		const rejected = results.find((result) => result.status === "rejected");
+		assert.ok(rejected && rejected.status === "rejected" && rejected.reason instanceof AccountError);
+		assert.match((rejected as PromiseRejectedResult).reason.message, /only sign-in method/);
+	});
 }
 
 suite("SQLite accounts", async () => sqliteAccountsDb(join(mkdtempSync(join(tmpdir(), "rigorx-acc-")), "accounts.sqlite")));
