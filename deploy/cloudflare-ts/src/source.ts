@@ -63,6 +63,8 @@ export interface SourceCheck {
 	via_tor?: boolean;
 	/** Why the body was not downloaded (non-text content over Tor). */
 	body_skipped?: string;
+	/** The downloaded bytes (first MAX_BYTES), only with CheckOptions.keepBody; never recorded in a receipt. */
+	body?: Uint8Array;
 }
 
 export const MAX_BYTES = 1_048_576;
@@ -376,6 +378,8 @@ export interface CheckOptions {
 	deadline?: Deadline;
 	/** DL04: fetch through the deployment's Tor egress (SOCKS5h). Absent: onion sources are NOT_CONNECTED. */
 	overlay?: typeof fetch;
+	/** Return the downloaded bytes in SourceCheck.body (rigorx_verify_claim reads the page text). */
+	keepBody?: boolean;
 }
 
 /** Content types read over Tor; anything else (images, video, archives) is not downloaded. */
@@ -506,6 +510,7 @@ export async function checkSource(ref: string, fetcher: typeof fetch = fetch, no
 		metadata,
 		injection_signals: metadata ? injectionSignals(metadata.title, metadata.author, metadata.site_name) : [],
 		error: ok ? null : `HTTP ${response.status}`,
+		...(opts.keepBody ? { body: all } : {}),
 	};
 }
 

@@ -3,6 +3,7 @@
 import { dispatch, EngineError, HostEngine } from "../src/engine.ts";
 import type { EngineBackend } from "../src/mcp.ts";
 import { runSourceCheck, type Resolver } from "../src/source.ts";
+import { runVerifyClaim } from "../src/claim.ts";
 import { DurableObjectRunStore } from "../src/store.ts";
 import type { JsonObject } from "../src/text.ts";
 import { memorySql } from "./sqlite-fake.ts";
@@ -27,5 +28,6 @@ export function localBackend(engine?: HostEngine, fetcher: typeof fetch = fetch,
 		compute: (args) => e.computeOp(null, args),
 		run,
 		checkSource: (owner, args) => runSourceCheck((operation, a) => run(owner, operation, a), args, fetcher, { resolver }),
+		verifyClaim: (owner, args) => runVerifyClaim((operation, a) => run(owner, operation, a), args, fetcher, { resolver }),
 	};
 }

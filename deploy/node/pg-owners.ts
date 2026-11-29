@@ -52,6 +52,8 @@ export interface PgOwnerOptions {
 	/** Test seams only (storage race and failure tests); production passes none. */
 	hooks?: {
 		beforePersist?(attempt: number): Promise<void> | void;
+		/** Before the snapshot is read, so a test can make another writer win that race. */
+		beforeLoad?(attempt: number): Promise<void> | void;
 	};
 }
 
@@ -72,6 +74,19 @@ interface CacheEntry {
 	engine: HostEngine;
 	version: number;
 	generation: number;
+}
+
+/** Wait a short random time, so two writers do not collide again in lockstep and neither starves. */
+const backoff = (attempt: number) => new Promise((r) => setTimeout(r, Math.floor(Math.random() * 25 * attempt) + 5));
+
+/**
+ * A storage failure that is not a conflict: reported to the caller as STORAGE_UNAVAILABLE, which says
+ * nothing about the cause, so the cause is logged once here. Credentials never reach this line: the
+ * driver's errors carry a message and an SQLSTATE, not the connection string.
+ */
+function logStorageError(phase: "load" | "persist", e: unknown): void {
+	const err = e as { code?: string; message?: string };
+	console.error(JSON.stringify({ evt: "rigorx_error", where: "owner_storage", phase, error: String(err?.message ?? e), ...(err?.code ? { code: err.code } : {}) }));
 }
 
 class Conflict extends Error {
@@ -134,6 +149,16 @@ export class PgOwnerStore {
 			} catch (e) {
 				this.drop(key);
 				if (e instanceof SnapshotError) return fail(e.code, `${e.message}; nothing was changed`);
+				// The row moved on between reading its version and reading its snapshot: the same benign
+				// race as a conflict on persisting, so it is retried the same way. It used to fall through
+				// to STORAGE_UNAVAILABLE, which told the caller storage was down when another writer had
+				// simply gone first, and lost about one in twelve of eight concurrent writes.
+				if (e instanceof Conflict) {
+					if (e.kind === "generation") return fail("OWNER_DELETED_DURING_OPERATION", "this account's data was deleted while the operation ran; nothing was changed");
+					if (attempt < this.o.maxAttempts) await backoff(attempt);
+					continue; // out of attempts: the loop below reports STORAGE_CONFLICT
+				}
+				logStorageError("load", e);
 				return fail("STORAGE_UNAVAILABLE", "owner storage is unavailable; nothing was changed");
 			}
 			const before = this.changes(entry);
@@ -162,9 +187,10 @@ export class PgOwnerStore {
 					if (e.kind === "generation") return fail("OWNER_DELETED_DURING_OPERATION", "this account's data was deleted while the operation ran; nothing was saved");
 					// Version conflict: wait a short random time (so two writers do not collide again in
 					// lockstep and one cannot starve the other), then reload the latest snapshot and re-run.
-					if (attempt < this.o.maxAttempts) await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 25 * attempt) + 5));
+					if (attempt < this.o.maxAttempts) await backoff(attempt);
 					continue;
 				}
+				logStorageError("persist", e);
 				return fail("STORAGE_UNAVAILABLE", "owner storage is unavailable; nothing was saved");
 			}
 		}
@@ -197,6 +223,7 @@ export class PgOwnerStore {
 		this.drop(key);
 		const file = join(this.dir, `${key}.sqlite`);
 		if (meta.exists) {
+			await this.o.hooks?.beforeLoad?.(0);
 			const r = await this.pool.query(`SELECT snapshot, snapshot_sha256, version, generation FROM ${OWNERS} WHERE owner_key = $1`, [meta.rowKey]);
 			if (!r.rows.length || Number(r.rows[0].version) !== meta.version || Number(r.rows[0].generation) !== meta.generation) throw new Conflict("version");
 			installSnapshot(r.rows[0].snapshot as Buffer, String(r.rows[0].snapshot_sha256), file);
