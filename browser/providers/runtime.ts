@@ -3,13 +3,22 @@ import { BrowserSessionManager, type PublicSessionHandle } from "../sessions/man
 
 export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
 
-/** A browser action exceeded its per-action time budget and the engine was closed. */
+export type BrowserActionName = "navigate" | "read" | "scrape" | "write" | "type" | "click" | "submit" | "screenshot" | "fetch";
+
+/** A browser action exceeded its per-action budget; mutating actions may have an unknown outcome. */
 export class BrowserActionTimeoutError extends Error {
   readonly timeoutMs: number;
-  constructor(timeoutMs: number) {
-    super("Browser action exceeded its time budget.");
+  readonly actionName: BrowserActionName;
+  readonly outcomeUnknown: boolean;
+  constructor(timeoutMs: number, actionName: BrowserActionName) {
+    const outcomeUnknown = ["navigate", "write", "type", "click", "submit"].includes(actionName);
+    super(outcomeUnknown
+      ? "Browser " + actionName + " exceeded " + timeoutMs + " ms; the page or external action outcome may be unknown. Inspect the current session before retrying."
+      : "Browser " + actionName + " exceeded " + timeoutMs + " ms.");
     this.name = "BrowserActionTimeoutError";
     this.timeoutMs = timeoutMs;
+    this.actionName = actionName;
+    this.outcomeUnknown = outcomeUnknown;
   }
 }
 
@@ -53,31 +62,31 @@ export class BrowserRuntime {
   }
 
   navigate(ownerId:string,sessionId:string,options:OpenOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.open(options));
+    return this.run(ownerId,sessionId,"navigate",engine=>engine.open(options));
   }
   read(ownerId:string,sessionId:string,options:ReadOptions = {}):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.read(options));
+    return this.run(ownerId,sessionId,"read",engine=>engine.read(options));
   }
   scrape(ownerId:string,sessionId:string,options:ReadOptions = {}):Promise<BrowserResult> {
     return this.read(ownerId,sessionId,options);
   }
   click(ownerId:string,sessionId:string,options:ClickOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.click(options));
+    return this.run(ownerId,sessionId,"click",engine=>engine.click(options));
   }
   write(ownerId:string,sessionId:string,options:TypeOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.type(options));
+    return this.run(ownerId,sessionId,"write",engine=>engine.type(options));
   }
   type(ownerId:string,sessionId:string,options:TypeOptions):Promise<BrowserResult> {
     return this.write(ownerId,sessionId,options);
   }
   submit(ownerId:string,sessionId:string,options:SubmitOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.submit(options));
+    return this.run(ownerId,sessionId,"submit",engine=>engine.submit(options));
   }
   screenshot(ownerId:string,sessionId:string,options:ScreenshotOptions = {}):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.screenshot(options));
+    return this.run(ownerId,sessionId,"screenshot",engine=>engine.screenshot(options));
   }
   fetch(ownerId:string,sessionId:string,options:DownloadOptions):Promise<BrowserResult> {
-    return this.run(ownerId,sessionId,engine=>engine.download(options));
+    return this.run(ownerId,sessionId,"fetch",engine=>engine.download(options));
   }
   close(ownerId:string,sessionId:string):Promise<void> {
     return this.enqueue(ownerId,sessionId,async()=>{
@@ -89,7 +98,7 @@ export class BrowserRuntime {
     });
   }
 
-  private async run<T extends BrowserResult>(ownerId:string,sessionId:string,action:(engine:BrowserEngine)=>Promise<T>):Promise<T> {
+  private async run<T extends BrowserResult>(ownerId:string,sessionId:string,actionName:BrowserActionName,action:(engine:BrowserEngine)=>Promise<T>):Promise<T> {
     return this.enqueue(ownerId,sessionId,async()=>{
       // resolve() enforces owner/session isolation and fail-closed provider state before every operation.
       const remote=await this.sessions.resolve(ownerId,sessionId);
@@ -99,12 +108,12 @@ export class BrowserRuntime {
         engine=await this.makeEngine(remote.cdpUrl);
         this.engines.set(key,engine);
       }
-      return this.withBudget(key,()=>action(engine));
+      return this.withBudget(key,actionName,()=>action(engine));
     });
   }
 
   /** Bound one action; on timeout the engine is closed so the next call reconnects cleanly. */
-  private async withBudget<T>(key:string,action:()=>Promise<T>):Promise<T> {
+  private async withBudget<T>(key:string,actionName:BrowserActionName,action:()=>Promise<T>):Promise<T> {
     let timer:ReturnType<typeof setTimeout>|undefined;
     const pending=action();
     // The abandoned action may settle after the budget expired; swallow it so it cannot surface
@@ -113,7 +122,7 @@ export class BrowserRuntime {
     // The timer must stay referenced: with an unref'd timer an otherwise idle process can exit
     // before the budget fires, leaving the caller (and the test runner) waiting forever.
     const timeout=new Promise<never>((_,reject)=>{
-      timer=setTimeout(()=>reject(new BrowserActionTimeoutError(this.actionTimeoutMs)),this.actionTimeoutMs);
+      timer=setTimeout(()=>reject(new BrowserActionTimeoutError(this.actionTimeoutMs,actionName)),this.actionTimeoutMs);
     });
     try {
       return await Promise.race([pending,timeout]);
