@@ -19,7 +19,7 @@ deployment has its own accounts, runs and sign-ins.
 | Accounts registry (D1 `ACCOUNTS_DB`, `accounts.ts`) | `STORAGE=sqlite`: `DATA_DIR/accounts.sqlite` running the D1 migration files; `STORAGE=postgres`: `rigorx_private.accounts` / `identities` (migration 2). Same registry code: sign-in methods linked into one account, terms accepted once per version | `accounts-db.ts` |
 | Static assets (`public/`)               | Icons and favicon served by the HTTP layer    | `server.ts`        |
 | `global_fetch_strictly_public`          | Address check at connection time (all resolved addresses must be public) | `guarded-fetch.ts` |
-| Version metadata                        | `RIGORX_VERSION_TAG`, `RENDER_GIT_COMMIT` or `RAILWAY_GIT_COMMIT_SHA` | `config.ts` |
+| Version metadata                        | `RIGORX_VERSION_TAG` or `RENDER_GIT_COMMIT` | `config.ts` |
 | `cloudflare:workers` module             | Shim with `WorkerEntrypoint` (the OAuth library uses it only for `instanceof` checks) | `cloudflare-workers-shim.mjs`, `register.mjs` |
 
 The application itself (`deploy/cloudflare-ts/src/app.ts`) takes a small `Platform` interface
