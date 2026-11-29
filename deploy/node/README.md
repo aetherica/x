@@ -167,9 +167,7 @@ snapshot, so this design suits staging and small accounts, not large ones.
 **Pool and timeouts:**
 
 - `DATABASE_POOL_MAX` (default 5, maximum 20).
-- `statement_timeout` 15 s (sent as a connection startup parameter) and `query_timeout` 20 s
-  (client side). There is no connect-time `SET`, which would race the first query and is lost when
-  a transaction pooler reuses a server connection.
+- `statement_timeout` 15 s on direct endpoints (sent as a connection startup parameter). PgBouncer pooled endpoints (Neon's `-pooler` host and Supabase pooler hosts) reject startup options, so they omit the server-side setting and rely on `query_timeout` 20 s (client side). Use the direct endpoint when a server-side statement timeout is required. There is no connect-time `SET`, which would race the first query and is lost when a transaction pooler reuses a server connection.
 - The pool closes on shutdown after in-flight requests finish.
 
 **Secrets:** `DATABASE_URL` and the owner key secrets are never logged or passed to the
