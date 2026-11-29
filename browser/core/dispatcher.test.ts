@@ -83,7 +83,9 @@ test("an ERROR result (not only a throw) also fails over", async () => {
  const s = new DispatcherEngine(pool);
  assert.equal((await s.open({ url: "https://example.com/" })).status, "OK");
  assert.equal(s.backendId, "cf");
+ assert.equal(a.closed, 1, "the failed engine is closed");
  await s.close();
+ assert.equal(pool.snapshot().every((x) => x.active === 0), true);
 });
 
 test("BLOCKED and NEEDS_HUMAN are never retried on another host", async () => {
