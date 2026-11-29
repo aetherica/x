@@ -29,6 +29,14 @@ jobs:
       - name: Print migration checksum fingerprints
         run: |
           node --experimental-strip-types --input-type=module -e "import('./deploy/node/pg-migrations.ts').then(m => console.log(JSON.stringify(m.MIGRATIONS.map(x => ({version:x.version, checksum:m.checksum(x)})))))"
+      - name: Require Neon-specific migration credential
+        env:
+          NEON_STAGING_DATABASE_URL: ${{ secrets.NEON_STAGING_DATABASE_URL }}
+        run: |
+          if [ -z "$NEON_STAGING_DATABASE_URL" ]; then
+            echo "::error::Add NEON_STAGING_DATABASE_URL to the staging-migrations GitHub Environment. Use the direct Neon x-staging owner connection string; do not reuse STAGING_DATABASE_URL (Supabase)."
+            exit 1
+          fi
       - name: Install PostgreSQL runtime dependency
         run: npm ci --no-audit --no-fund --prefix deploy/node
       - name: Apply versioned migrations to Neon staging only
@@ -38,3 +46,7 @@ jobs:
           STORAGE: postgres
           NODE_ENV: production
         run: node --import ./deploy/node/register.mjs --experimental-strip-types deploy/node/migrate.ts
+      - name: Grant least-privilege runtime access
+        env:
+          DATABASE_URL: ${{ secrets.NEON_STAGING_DATABASE_URL }}
+        run: node deploy/node/neon-staging-access.mjs
