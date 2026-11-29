@@ -28,6 +28,13 @@ export interface LinkedIdentity { provider: ProviderId; created_at: string; last
 
 export const identityKey = (provider: ProviderId, subject: string) => `${provider}:${subject}`;
 
+function changedRows(result: unknown): number {
+	if (!result || typeof result !== "object") return 0;
+	const value = result as { meta?: { changes?: unknown }; changes?: unknown };
+	const changes = value.meta?.changes ?? value.changes;
+	return typeof changes === "number" ? changes : 0;
+}
+
 export class AccountError extends Error {}
 
 export class AccountRegistry {
@@ -90,6 +97,16 @@ export class AccountRegistry {
 		if (!this.db) throw new AccountError("Linking sign-in methods is not available on this server.");
 		const id = await this.accountId(owner);
 		if (!id) throw new AccountError("Your account was not found. Sign in again.");
+		const now = this.now();
+		// One conditional INSERT makes the identity-ownership and one-provider-per-account checks
+		// atomic. Separate SELECT-then-INSERT checks can race and link two accounts or two identities
+		// of the same provider to one account.
+		const inserted = await this.db.prepare(`INSERT INTO identities (provider, subject, account_id, created_at, last_login_at)
+			SELECT ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)
+			AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ? AND provider = ?)`)
+			.bind(provider, subject, id, now, now, provider, subject, id, provider).run();
+		if (changedRows(inserted) > 0) return "linked";
 		const existing = await this.db.prepare("SELECT account_id FROM identities WHERE provider = ? AND subject = ?").bind(provider, subject).first<{ account_id: string }>();
 		if (existing) {
 			if (existing.account_id === id) return "already_linked";
@@ -97,9 +114,7 @@ export class AccountRegistry {
 		}
 		const sameProvider = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
 		if (sameProvider) throw new AccountError("This account already has a sign-in of that kind. Remove it first to use a different one.");
-		const now = this.now();
-		await this.db.prepare("INSERT INTO identities (provider, subject, account_id, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)").bind(provider, subject, id, now, now).run();
-		return "linked";
+		throw new AccountError("Could not link that sign-in method. Retry the operation.");
 	}
 
 	/** Removes a sign-in method; the last one cannot be removed (the account would be unreachable). */
@@ -107,9 +122,17 @@ export class AccountRegistry {
 		if (!this.db) throw new AccountError("Linking sign-in methods is not available on this server.");
 		const id = await this.accountId(owner);
 		if (!id) throw new AccountError("Your account was not found. Sign in again.");
+		// The count guard belongs in the DELETE statement itself. A separate COUNT followed by
+		// DELETE lets two concurrent unlink requests both observe two identities and remove both.
+		const deleted = await this.db.prepare(`DELETE FROM identities
+			WHERE account_id = ? AND provider = ?
+			AND (SELECT COUNT(*) FROM identities WHERE account_id = ?) > 1`).bind(id, provider, id).run();
+		if (changedRows(deleted) > 0) return;
+		const linked = await this.db.prepare("SELECT 1 AS x FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).first();
+		if (!linked) throw new AccountError("That sign-in method is not linked to this account.");
 		const count = await this.db.prepare("SELECT COUNT(*) AS n FROM identities WHERE account_id = ?").bind(id).first<{ n: number }>();
 		if (!count || count.n <= 1) throw new AccountError("This is your only sign-in method, so it cannot be removed.");
-		await this.db.prepare("DELETE FROM identities WHERE account_id = ? AND provider = ?").bind(id, provider).run();
+		throw new AccountError("Could not unlink that sign-in method. Retry the operation.");
 	}
 
 	/** Deletes the account and all its sign-in methods (after the owner's data was deleted). */
