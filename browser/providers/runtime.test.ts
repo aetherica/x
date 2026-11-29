@@ -93,7 +93,11 @@ test("an action that exceeds its time budget closes the engine and fails closed"
   const session=await runtime.create("owner-a");
   await assert.rejects(()=>runtime.navigate("owner-a",session.sessionId,{url:"https://example.com"}),(error:unknown)=>{
     assert.ok(error instanceof BrowserActionTimeoutError);
-    assert.equal(error.timeoutMs,1_000);return true;
+    assert.equal(error.timeoutMs,1_000);
+    assert.equal(error.actionName,"navigate");
+    assert.equal(error.outcomeUnknown,true);
+    assert.match(error.message,/outcome may be unknown.*Inspect the current session before retrying/);
+    return true;
   });
   assert.equal(closed,1);
   // The next action is not stuck behind the timed-out engine: it builds a fresh one.
