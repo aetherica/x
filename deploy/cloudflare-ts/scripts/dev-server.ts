@@ -12,6 +12,7 @@ import { DurableObjectRunStore } from "../src/store.ts";
 import { MemoryStore } from "../src/memory.ts";
 import { memorySql } from "../test/sqlite-fake.ts";
 import { runSourceCheck } from "../src/source.ts";
+import { runVerifyClaim } from "../src/claim.ts";
 
 const port = Number(process.argv[2] ?? 8787);
 const token = process.argv[3] ?? "dev-token";
@@ -28,6 +29,7 @@ const backend: EngineBackend = {
 	compute: (args) => engine.computeOp(null, args),
 	run,
 	checkSource: (owner, args) => runSourceCheck((operation, a) => run(owner, operation, a), args),
+	verifyClaim: (owner, args) => runVerifyClaim((operation, a) => run(owner, operation, a), args),
 };
 
 createServer(async (req, res) => {

@@ -164,3 +164,21 @@ test("TLS: a server without TLS is refused (no plaintext fallback)", async () =>
 	servers.push(server);
 	assert.match(await tryConnect("localhost", port, { DATABASE_CA_CERT: CA }), /does not support SSL/i);
 });
+
+test("summary shows which trust store verifies the database, and a Supabase host without DATABASE_CA_CERT is warned about", () => {
+	const url = `postgres://postgres.ref:${PASSWORD}@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`;
+	const bare = parse({ DATABASE_URL: url });
+	assert.equal(bare.summary.ca, "system");
+	assert.ok(bare.warnings.some((w) => /DATABASE_CA_CERT is not set/.test(w)));
+	const pem = "-----BEGIN CERTIFICATE-----\\nAAAA\\n-----END CERTIFICATE-----";
+	const withCa = parse({ DATABASE_URL: url, DATABASE_CA_CERT: pem });
+	assert.equal(withCa.summary.ca, "custom");
+	assert.equal(withCa.warnings.some((w) => /DATABASE_CA_CERT/.test(w)), false);
+	assert.equal(parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com:5432/x` }).warnings.some((w) => /DATABASE_CA_CERT/.test(w)), false);
+	assert.equal(parse({ DATABASE_URL: `postgres://u:${PASSWORD}@127.0.0.1:5432/x`, DATABASE_SSL: "disable" }).summary.ca, "none");
+});
+
+test("statement_timeout is a startup option, not a query racing the first one on a new client", () => {
+	const s = parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com:5432/x` });
+	assert.equal((s.pool as { options?: string }).options, "-c statement_timeout=15000");
+});
