@@ -133,25 +133,35 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 	let browserService: { registry: unknown; close(): void } | null = null;
 	let browserTransport: { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> } | null = null;
 	if (config.browserMcp.enabled) {
-		const serviceModulePath = "../../browser/hosted/service.ts";
-		const transportModulePath = "../../browser/hosted/http-mcp.ts";
-		const serviceModule = await import(serviceModulePath) as {
-			createHostedBrowserService(options: { dataDir: string; env: Record<string, string | undefined>; replicas: number }): Promise<{ registry: unknown; close(): void }>;
-		};
-		const transportModule = await import(transportModulePath) as {
-			BrowserMcpHttpTransport: new (options: { registry: any; resourceUri: string; verifyToken: (token: string, audience: string) => Promise<null> }) => { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> };
-		};
-		browserService = await serviceModule.createHostedBrowserService({
-			dataDir: join(config.dataDir, "browser"),
-			env: { ...config.browserMcp.env },
-			replicas: config.browserMcp.replicas,
-		});
-		browserTransport = new transportModule.BrowserMcpHttpTransport({
-			registry: browserService.registry,
-			resourceUri: `${config.origin}/browser-mcp`,
-			// Public requests are authenticated by OAuthResourceServer before this internal handoff.
-			verifyToken: async () => null,
-		});
+		try {
+			const serviceModulePath = "../../browser/hosted/service.ts";
+			const transportModulePath = "../../browser/hosted/http-mcp.ts";
+			const serviceModule = await import(serviceModulePath) as {
+				createHostedBrowserService(options: { dataDir: string; env: Record<string, string | undefined>; replicas: number }): Promise<{ registry: unknown; close(): void }>;
+			};
+			const transportModule = await import(transportModulePath) as {
+				BrowserMcpHttpTransport: new (options: { registry: any; resourceUri: string; verifyToken: (token: string, audience: string) => Promise<null> }) => { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> };
+			};
+			browserService = await serviceModule.createHostedBrowserService({
+				dataDir: join(config.dataDir, "browser"),
+				env: { ...config.browserMcp.env },
+				replicas: config.browserMcp.replicas,
+			});
+			browserTransport = new transportModule.BrowserMcpHttpTransport({
+				registry: browserService.registry,
+				resourceUri: `${config.origin}/browser-mcp`,
+				// Public requests are authenticated by OAuthResourceServer before this internal handoff.
+				verifyToken: async () => null,
+			});
+		} catch (error) {
+			// A failed opt-in mount must not leave storage open when the caller keeps running (tests, supervisors).
+			browserService?.close();
+			opened.kv.close();
+			owners.close();
+			accounts.close?.();
+			if (pool) await pool.end().catch(() => {});
+			throw error;
+		}
 	}
 	const browserMcpHandler = browserTransport
 		? (request: Request, _env: NodeEnv, owner: string, scopes: readonly string[]) => browserTransport!.fetchAuthenticated(request, owner, scopes)

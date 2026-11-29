@@ -245,6 +245,7 @@ Enable-time requirements (startup fails otherwise):
 | `HYPERBROWSER_PROXY_SERVER` | required; operator forward proxy URL (`https`, `http` or `socks5`) |
 | `HYPERBROWSER_PROXY_USERNAME` / `HYPERBROWSER_PROXY_PASSWORD` | optional pair; set both or neither |
 | `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` | `3` (1–10) |
+| `AETHERICA_BROWSER_DAILY_MINUTES` | `10` (1–1440); forwarded to the hosted service's per-owner daily budget |
 | `AETHERICA_BROWSER_SESSION_TTL_SECONDS` | `900` (60–86400) |
 | `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` | `45000` (1000–120000) |
 | `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` | `60000` (5000–3600000) |
@@ -278,3 +279,24 @@ public IPv4 success plus private, metadata and IPv6 denial through that proxy. T
 store is also single-process SQLite, so multi-replica hosting is refused rather than run unsafely.
 `AETHERICA_BROWSER_PROVIDER_EGRESS` remains an operator acknowledgement, not technical proof. No
 live provider session or deployment is implied by this feature-branch change.
+
+### External operator gates
+
+These are not satisfied by code in this repository and must be completed by the operator before any
+real user traffic:
+
+1. **Provider egress proxy:** deploy and test the forward proxy so it resolves DNS itself, permits
+   only globally routable IPv4, and denies IPv6, private, loopback, link-local, metadata and reserved
+   destinations. Code can require the proxy but cannot inspect its policy. Live egress conformance
+   has not been run.
+2. **Provider account and spend:** supply `HYPERBROWSER_API_KEY` from the host secret store, confirm
+   plan entitlement, remaining quota/credits and any charge exposure, and set a global cost policy.
+   A configured key is not proof of authentication or available credit.
+3. **Host acceptance:** run a minimal live provider smoke test and connect ChatGPT, Claude and
+   Gemini (where available) only after explicit approval. No host has been marked as passing.
+4. **Single-process hosting:** run exactly one Node process/replica (`AETHERICA_BROWSER_REPLICAS=1`,
+   `WEB_CONCURRENCY=1`) with persistent `DATA_DIR`. Multi-replica Browser MCP is unsupported until
+   the SQLite session store is replaced by a shared transactional store; do not treat this as
+   multi-replica safe.
+5. **Deployment controls:** staging and production deployment, DNS, TLS, secret rotation, billing and
+   database changes each require separate owner approval. This branch does not deploy anything.

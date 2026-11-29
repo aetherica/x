@@ -37,20 +37,44 @@ export async function startTestServer(extra: Record<string, string> = {}, deps: 
 
 const b64url = (b: Buffer) => b.toString("base64url");
 
-/** Issues a real access token for owner `google:<sub>` and returns it. */
-export async function issueToken(running: RunningServer & { config: NodeConfig }, sub: string, opts: { verifier?: string; replayStatus?: (status: number) => void; resource?: string; scope?: string[] } = {}): Promise<string> {
-	const base = running.url;
+export interface IssueTokenOptions {
+	verifier?: string;
+	replayStatus?: (status: number) => void;
+	resource?: string;
+	scope?: string[];
+	/** Reuse an existing registered client (needed for RFC 7009 revocation ownership checks). */
+	clientId?: string;
+	state?: string;
+}
+
+export interface IssuedToken {
+	accessToken: string;
+	clientId: string;
+	/** The state returned to the client in the authorization redirect. */
+	redirectState: string | null;
+}
+
+/** Registers a client with the server's own dynamic registration endpoint. */
+export async function registerClient(running: RunningServer & { config: NodeConfig }, name = "node-test"): Promise<string> {
 	const redirect = "http://127.0.0.1:9/callback";
-	const reg = await fetch(`${base}/register`, {
+	const reg = await fetch(`${running.url}/register`, {
 		method: "POST", headers: { "content-type": "application/json" },
-		body: JSON.stringify({ client_name: "node-test", redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }),
+		body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }),
 	});
 	if (reg.status !== 201) throw new Error(`registration failed: ${reg.status} ${await reg.text()}`);
 	const { client_id } = (await reg.json()) as { client_id: string };
+	return client_id;
+}
+
+/** Issues a real resource-bound access token and exposes the client and redirect state. */
+export async function issueTokenForClient(running: RunningServer & { config: NodeConfig }, sub: string, clientId: string, opts: IssueTokenOptions = {}): Promise<IssuedToken> {
+	const base = running.url;
+	const redirect = "http://127.0.0.1:9/callback";
 	const verifier = b64url(randomBytes(32));
 	const challenge = b64url(createHash("sha256").update(verifier).digest());
 	const resource = opts.resource ?? `${base}/mcp`;
-	const q = new URLSearchParams({ response_type: "code", client_id, redirect_uri: redirect, state: "st", code_challenge: challenge, code_challenge_method: "S256", resource });
+	const state = opts.state ?? "st";
+	const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: "S256", resource });
 	if (opts.scope?.length) q.set("scope", opts.scope.join(" "));
 	const authorizationServer = new OAuthAuthorizationServer({
 		issuer: base,
@@ -67,11 +91,12 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 	// Exactly what auth.ts does once Google has verified the user (same functions, same props).
 	const owner = ownerFromGoogle(sub);
 	const { redirectTo } = await helpers.completeAuthorization({ request: authRequest, userId: userIdFromGoogle(sub), metadata: {}, scope: authRequest.scope, props: { owner } });
-	const code = new URL(redirectTo).searchParams.get("code");
+	const redirectUrl = new URL(redirectTo);
+	const code = redirectUrl.searchParams.get("code");
 	if (!code) throw new Error("no authorization code");
 	const tok = await fetch(`${base}/token`, {
 		method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: opts.verifier ?? verifier, resource }),
+		body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: clientId, code_verifier: opts.verifier ?? verifier, resource }),
 	});
 	const body = (await tok.json()) as { access_token?: string; error?: string };
 	if (!body.access_token) throw Object.assign(new Error(`token exchange failed: ${tok.status} ${JSON.stringify(body)}`), { status: tok.status, code });
@@ -79,11 +104,17 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 		// The same authorization code a second time (code replay).
 		const again = await fetch(`${base}/token`, {
 			method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: verifier, resource }),
+			body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: clientId, code_verifier: verifier, resource }),
 		});
 		opts.replayStatus(again.status);
 	}
-	return body.access_token;
+	return { accessToken: body.access_token, clientId, redirectState: redirectUrl.searchParams.get("state") };
+}
+
+/** Issues a real access token for owner `google:<sub>` and returns it. */
+export async function issueToken(running: RunningServer & { config: NodeConfig }, sub: string, opts: IssueTokenOptions = {}): Promise<string> {
+	const clientId = opts.clientId ?? await registerClient(running);
+	return (await issueTokenForClient(running, sub, clientId, opts)).accessToken;
 }
 
 /** One MCP JSON-RPC call over HTTP (handshake era, 2025-11-25). */
