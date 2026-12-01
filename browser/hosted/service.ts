@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { HyperbrowserProvider } from "../providers/hyperbrowser.ts";
+import { GeckoDriverProvider } from "../providers/geckodriver.ts";
 import { requireEgressProxy } from "../providers/egress-proxy.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type ReconcileSummary } from "../sessions/manager.ts";
@@ -11,6 +12,8 @@ import { BrowserToolRegistry } from "./tool-registry.ts";
 
 export interface HostedBrowserEnvironment {
   HYPERBROWSER_API_KEY?: string;
+  TOR_SOCKS_URL?: string;
+  AETHERICA_GECKODRIVER_URL?: string;
   /** Operator-run forward proxy; required. Hyperbrowser has no documented session-level network policy. */
   HYPERBROWSER_PROXY_SERVER?: string;
   HYPERBROWSER_PROXY_USERNAME?: string;
@@ -36,15 +39,15 @@ export interface HostedBrowserService {
   close(): void;
 }
 
-const PROVIDERS = new Set(["steel", "hyperbrowser", "browserbase"]);
+const PROVIDERS = new Set(["steel", "hyperbrowser", "browserbase", "geckodriver"]);
 const REQUIRED_EGRESS_ATTESTATION = "restricted-public-only";
 
-function providerOrder(raw?: string): Array<"steel"|"hyperbrowser"|"browserbase"> {
+function providerOrder(raw?: string): Array<"steel"|"hyperbrowser"|"browserbase"|"geckodriver"> {
   const values=raw ? raw.split(",").map(x=>x.trim()).filter(Boolean) : ["hyperbrowser"];
   if (!values.length || values.some(x=>!PROVIDERS.has(x)) || new Set(values).size!==values.length) {
     throw new Error("AETHERICA_BROWSER_PROVIDER_ORDER must be a unique comma-separated list of steel,hyperbrowser,browserbase.");
   }
-  return values as Array<"steel"|"hyperbrowser"|"browserbase">;
+  return values as Array<"steel"|"hyperbrowser"|"browserbase"|"geckodriver">;
 }
 
 function ownerLimit(raw?:string):number {
@@ -81,23 +84,37 @@ export async function createHostedBrowserService(options:{
   if(options.replicas!==undefined && options.replicas!==1){
     throw new Error("Hosted Browser MCP requires exactly one process/replica: the session store is single-process SQLite. Use AETHERICA_BROWSER_REPLICAS=1 or leave it unset.");
   }
-  if((env.AETHERICA_BROWSER_PROVIDER_EGRESS??"").trim()!==REQUIRED_EGRESS_ATTESTATION){
-    throw new Error(`AETHERICA_BROWSER_PROVIDER_EGRESS must be ${REQUIRED_EGRESS_ATTESTATION}: the provider's browser egress and the host firewall must restrict connections to public internet addresses (no RFC1918, loopback, link-local/metadata or IPv6 ULA). Code cannot verify the provider network, so the service refuses to start without this attestation.`);
-  }
   const order=providerOrder(env.AETHERICA_BROWSER_PROVIDER_ORDER);
-  const unenforceable=order.filter(provider=>provider!=="hyperbrowser");
-  if (unenforceable.length) {
-    throw new Error(`AETHERICA_BROWSER_PROVIDER_ORDER=${order.join(",")} is not accepted: Steel and Browserbase sessions have no provider-side egress control this repository can verify, so only hyperbrowser (through the required egress proxy) may run.`);
+  const localFirefox=order.includes("geckodriver");
+  if(localFirefox && order.length!==1){
+    throw new Error("GeckoDriver/Tor must be the only Browser MCP provider; external browser providers are not allowed as fallbacks for onion-capable sessions.");
   }
-  const egressProxy=requireEgressProxy(env);
+  let providers: ProviderRouter;
+  if(localFirefox){
+    const socks=env.TOR_SOCKS_URL?.trim()??"";
+    if(!socks.toLowerCase().startsWith("socks5h://")){
+      throw new Error("TOR_SOCKS_URL=socks5h://127.0.0.1:9050 is required for the geckodriver provider.");
+    }
+    const gecko=new GeckoDriverProvider({endpoint:env.AETHERICA_GECKODRIVER_URL,torSocksUrl:socks});
+    providers=new ProviderRouter([gecko],{order:["geckodriver"]});
+  }else{
+    if((env.AETHERICA_BROWSER_PROVIDER_EGRESS??"").trim()!==REQUIRED_EGRESS_ATTESTATION){
+      throw new Error(`AETHERICA_BROWSER_PROVIDER_EGRESS must be ${REQUIRED_EGRESS_ATTESTATION}: the provider's browser egress and the host firewall must restrict connections to public internet addresses (no RFC1918, loopback, link-local/metadata or IPv6 ULA). Code cannot verify the provider network, so the service refuses to start without this attestation.`);
+    }
+    const unenforceable=order.filter(provider=>provider!=="hyperbrowser");
+    if(unenforceable.length){
+      throw new Error(`AETHERICA_BROWSER_PROVIDER_ORDER=${order.join(",")} is not accepted: Steel and Browserbase sessions have no provider-side egress control this repository can verify, so only hyperbrowser (through the required egress proxy) may run.`);
+    }
+    const egressProxy=requireEgressProxy(env);
+    providers=new ProviderRouter([
+      new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY,egressProxy,requireEgressProxy:true}),
+    ],{order:["hyperbrowser"]});
+  }
   const maxSessions=ownerLimit(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER);
   const ttlMs=bounded(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS,"AETHERICA_BROWSER_SESSION_TTL_SECONDS",15*60,60,24*60*60)*1000;
   const actionTimeoutMs=bounded(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS,"AETHERICA_BROWSER_ACTION_TIMEOUT_MS",45_000,1_000,120_000);
   const reconcileIntervalMs=bounded(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS,"AETHERICA_BROWSER_RECONCILE_INTERVAL_MS",60_000,5_000,60*60_000);
   const artifactRetentionMs=bounded(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS,"AETHERICA_BROWSER_ARTIFACT_RETENTION_MS",15*60_000,60_000,24*60*60_000);
-  const providers=new ProviderRouter([
-    new HyperbrowserProvider({apiKey:env.HYPERBROWSER_API_KEY, egressProxy, requireEgressProxy:true}),
-  ],{order:["hyperbrowser"]});
   const store=new SqliteBrowserSessionStore(join(dataDir,"browser-sessions.sqlite"));
   const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,...(options.now?{now:options.now}:{})});
   const runtime=new BrowserRuntime(sessions,options.engineFactory,{actionTimeoutMs});
