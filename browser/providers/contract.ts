@@ -1,4 +1,4 @@
-export type BrowserProviderId = "steel" | "hyperbrowser" | "browserbase";
+export type BrowserProviderId = "steel" | "hyperbrowser" | "browserbase" | "geckodriver";
 export type ProviderSessionStatus = "starting" | "running" | "stopped" | "failed" | "unknown";
 
 export interface ProviderSessionOptions {
