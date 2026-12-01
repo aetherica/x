@@ -148,6 +148,24 @@ test("reconciliation reaps expired and orphaned sessions and keeps unreconcilabl
   });
 });
 
+test("an expired session whose provider stop fails stays tracked instead of becoming an orphan", async () => {
+  const store=new MemoryStore();
+  let stopAttempts=0;
+  const provider:BrowserProvider={...makeProvider(),stopSession:async()=>{stopAttempts++;throw new BrowserProviderError("steel","provider unavailable",503);}};
+  let clock=Date.parse("2026-11-28T00:00:00.000Z");
+  const manager=new BrowserSessionManager(new ProviderRouter([provider]),store,3,{ttlMs:60_000,now:()=>clock});
+  const made=await manager.create("owner-a");
+  clock+=60_001;
+  const summary=await manager.reconcile();
+  assert.deepEqual(summary,{checked:1,expired:0,orphaned:0,unreconciled:1});
+  assert.equal(store.records.has(made.sessionId),true);
+  assert.equal(stopAttempts,1);
+  // The next pass retries the stop and only then drops the record.
+  const retried=await manager.reconcile();
+  assert.deepEqual(retried,{checked:1,expired:0,orphaned:0,unreconciled:1});
+  assert.equal(stopAttempts,2);
+});
+
 test("restart recovery uses the durable record and does not create a provider session", async () => {
   const store=new MemoryStore();
   let created=0;

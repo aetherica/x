@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { BrowserEngine, BrowserResult } from "../core/types.ts";
-import type { BrowserProvider, BrowserProviderId, ProviderSession } from "./contract.ts";
+import { BrowserProviderError, type BrowserProvider, type BrowserProviderId, type ProviderSession } from "./contract.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type BrowserSessionRecord, type BrowserSessionStore } from "../sessions/manager.ts";
 import { BrowserActionTimeoutError, BrowserRuntime } from "./runtime.ts";
@@ -99,6 +99,36 @@ test("an action that exceeds its time budget closes the engine and fails closed"
   // The next action is not stuck behind the timed-out engine: it builds a fresh one.
   assert.equal((await runtime.read("owner-a",session.sessionId)).status,"OK");
   assert.equal(built,2);
+});
+
+test("reconciliation releases the engine of a session it reaped",async()=>{
+  const store=new Store();
+  let clock=Date.parse("2026-11-28T00:00:00.000Z");
+  const manager=new BrowserSessionManager(new ProviderRouter([provider()]),store,3,{ttlMs:60_000,now:()=>clock});
+  let closed=0,built=0;
+  const runtime=new BrowserRuntime(manager,()=>{built++;return Object.assign(new FakeEngine(),{close:async()=>{closed++;}});});
+  const session=await runtime.create("owner-a");
+  clock+=60_001;
+  assert.equal((await manager.reconcile()).expired,1);
+  await runtime.reapEngines();
+  assert.equal(closed,1);
+  assert.equal(built,1);
+  await assert.rejects(()=>runtime.read("owner-a",session.sessionId),/not found/);
+});
+
+test("an action on an expired session releases its engine",async()=>{
+  const store=new Store();
+  let clock=Date.parse("2026-11-28T00:00:00.000Z");
+  const manager=new BrowserSessionManager(new ProviderRouter([provider()]),store,3,{ttlMs:60_000,now:()=>clock});
+  let closed=0;
+  const runtime=new BrowserRuntime(manager,()=>Object.assign(new FakeEngine(),{close:async()=>{closed++;}}));
+  const session=await runtime.create("owner-a");
+  clock+=60_001;
+  await assert.rejects(()=>runtime.read("owner-a",session.sessionId),(error:unknown)=>{
+    assert.ok(error instanceof BrowserProviderError);
+    assert.equal(error.statusCode,410);return true;
+  });
+  assert.equal(closed,1);
 });
 
 test("a late rejection from a timed-out action is contained",async()=>{

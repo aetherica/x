@@ -26,6 +26,20 @@ test("SQLite store persists owner-scoped sessions across reopen",async()=>{
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
+test("SQLite store releases reservations left by a crashed create at startup",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"aetherica-browser-stale-reservation-")),path=join(dir,"sessions.sqlite");
+  try {
+    const crashed=new SqliteBrowserSessionStore(path);
+    assert.equal(await crashed.reserve("owner-a",1),true); // reserved; the process dies before put()
+    crashed.close();
+    const restarted=new SqliteBrowserSessionStore(path);
+    await restarted.releaseStaleReservations();
+    assert.equal(await restarted.reserve("owner-a",1),true);
+    await restarted.releaseReservation("owner-a");
+    restarted.close();
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
 test("SQLite store rejects concurrent owner reservations at the configured limit",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-browser-reserve-")),path=join(dir,"sessions.sqlite");
   try {

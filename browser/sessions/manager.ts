@@ -106,6 +106,7 @@ export class BrowserSessionManager {
     this.assertOwner(ownerId);
     const record = await this.requireOwned(ownerId, handle);
     if (this.isExpired(record)) {
+      // The caller is refused either way; a failed provider stop keeps the record for the next pass.
       await this.reap(record);
       throw new BrowserProviderError(record.provider, "Browser session expired.", 410);
     }
@@ -148,8 +149,10 @@ export class BrowserSessionManager {
     for (const record of await this.store.listAll()) {
       summary.checked++;
       if (this.isExpired(record)) {
-        await this.reap(record);
-        summary.expired++;
+        // Count a session as expired only once its provider session is really stopped; otherwise it
+        // stays tracked and is retried, so a provider outage cannot silently orphan a billable session.
+        if (await this.reap(record)) summary.expired++;
+        else summary.unreconciled++;
         continue;
       }
       const provider = this.router.getProvider(record.provider);
@@ -178,16 +181,30 @@ export class BrowserSessionManager {
     return summary;
   }
 
+  /** Records the manager still tracks; the runtime uses this to release engines for removed sessions. */
+  async listActive(): Promise<BrowserSessionRecord[]> {
+    return this.store.listAll();
+  }
+
   private isExpired(record: BrowserSessionRecord): boolean {
     const expiresAt = Date.parse(record.expiresAt);
     // A record without a parsable expiry (for example one written before expiry existed) is stale.
     return !Number.isFinite(expiresAt) || expiresAt <= this.now();
   }
 
-  private async reap(record: BrowserSessionRecord): Promise<void> {
+  /** @returns true when the provider session is stopped (or already gone) and the record was removed. */
+  private async reap(record: BrowserSessionRecord): Promise<boolean> {
     const provider = this.router.getProvider(record.provider);
-    if (provider) await provider.stopSession(record.providerSessionId).catch(() => {});
+    if (provider) {
+      try {
+        await provider.stopSession(record.providerSessionId);
+      } catch (error) {
+        // Deleting the record here would orphan a billable provider session with nothing tracking it.
+        if (!isProviderNotFound(error)) return false;
+      }
+    }
     await this.store.delete(record.handle);
+    return true;
   }
 
   private async requireOwned(ownerId: string, handle: string): Promise<BrowserSessionRecord> {

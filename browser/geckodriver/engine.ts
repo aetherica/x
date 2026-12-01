@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createSocksFetch, parseSocksUrl, socksConnect } from "../../deploy/node/tor-fetch.ts";
+import { BlockedAddressError, createGuardedFetch } from "../../deploy/node/guarded-fetch.ts";
 import { tmpdir } from "node:os";
 import { guardClick, guardDownload, guardSubmit, guardType, guardTypedText, guardUrl, challengeResult } from "../core/safety.ts";
 import { decideRobots, parseRobots, robotsFetchStatusAllowed, type RobotsRule } from "../core/robots.ts";
@@ -25,7 +26,7 @@ async function sharedUrlCheck(raw:string,allowLocalhost=false,allowOnion=false):
  if("error"in checked)return{ok:false,reason:checked.error};
  return{ok:true,url:new URL(checked.url)};
 }
-async function safeFetch(url: string, options: RequestInit = {}, allowLocalhost = false, torSocksUrl: string | null = null): Promise<Response> {
+async function safeFetch(url: string, options: RequestInit = {}, allowLocalhost = false, torSocksUrl: string | null = null, clearnetFetch: typeof fetch = fetch): Promise<Response> {
  let current = url;
  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
   const check = await sharedUrlCheck(current, allowLocalhost, Boolean(torSocksUrl));
@@ -34,7 +35,10 @@ async function safeFetch(url: string, options: RequestInit = {}, allowLocalhost 
   // SOCKS5h transport only after canonicalization so the gateway is never contacted directly.
   const onion = check.url.hostname.toLowerCase().endsWith(".onion");
   if (onion && !torSocksUrl) throw new Error("Onion fetch requires TOR_SOCKS_URL; direct DNS/network access is refused.");
-  const fetcher = torSocksUrl ? createSocksFetch(torSocksUrl) : fetch;
+  // Tor resolves names at the exit node (SOCKS5h), and allowLocalhost is an explicit opt-in for the
+  // caller's own machine. Every other clearnet hop uses the address-pinned fetch, so a host that
+  // resolves to a private, loopback, link-local or metadata address is refused at connect time.
+  const fetcher = torSocksUrl ? createSocksFetch(torSocksUrl) : allowLocalhost ? fetch : clearnetFetch;
   const response = await fetcher(check.url, { ...options, redirect: "manual" });
   if (![301,302,303,307,308].includes(response.status)) return response;
   const location = response.headers.get("location");
@@ -57,9 +61,10 @@ export class GeckoDriverEngine implements BrowserEngine {
  private allowLocalhost: boolean;
  private torSocksUrl: string | null;
  private torProxy: {host:string;port:number} | null;
+ private readonly clearnetFetch: typeof fetch;
  private pageCounters = new Map<string, number>();
  private lastRequest = new Map<string, number>();
- constructor(options: { endpoint?: string; sessionId?: string; allowLocalhost?: boolean; torSocksUrl?: string | null } = {}) {
+ constructor(options: { endpoint?: string; sessionId?: string; allowLocalhost?: boolean; torSocksUrl?: string | null; fetcher?: typeof fetch } = {}) {
   let configuredEndpoint=options.endpoint ?? process.env.AETHERICA_GECKODRIVER_URL ?? "http://127.0.0.1:4444";
   if(configuredEndpoint.startsWith("webdriver://")){
    const remote=new URL(configuredEndpoint);
@@ -70,6 +75,7 @@ export class GeckoDriverEngine implements BrowserEngine {
   this.sessionId=options.sessionId ?? null;
   this.allowLocalhost = options.allowLocalhost ?? process.env.AETHERICA_ALLOW_LOCALHOST === "1";
   this.torSocksUrl = options.torSocksUrl === undefined ? (process.env.TOR_SOCKS_URL?.trim() || null) : options.torSocksUrl;
+  this.clearnetFetch = options.fetcher ?? createGuardedFetch();
   this.torProxy = this.torSocksUrl ? parseSocksUrl(this.torSocksUrl) : null;
   if(this.torProxy && !["127.0.0.1","::1","localhost"].includes(this.torProxy.host.replace(/^\\[|\\]$/g,"").toLowerCase())) throw new Error("Firefox Tor SOCKS proxy must be a loopback listener in the same runtime.");
   if(this.torSocksUrl && !this.torSocksUrl.toLowerCase().startsWith("socks5h://")) throw new Error("Firefox Tor routing requires TOR_SOCKS_URL=socks5h://host:port.");
@@ -151,9 +157,12 @@ export class GeckoDriverEngine implements BrowserEngine {
   if(count>=MAX_PAGES_PER_PREFIX)return{status:"BLOCKED",message:"Page limit reached for this site/path prefix."};
   const previous=this.lastRequest.get(parsed.origin)??0,delay=MIN_SITE_DELAY_MS-(Date.now()-previous);if(delay>0)await new Promise(r=>setTimeout(r,delay));
   let robotsRules:RobotsRule[]=[];
-  try{const rr=await safeFetch(parsed.origin+"/robots.txt",{headers:{"User-Agent":"AethericaBrowser (+https://github.com/aetherica/x)"}},this.allowLocalhost,this.torSocksUrl);if(robotsFetchStatusAllowed(rr.status)&&rr.ok)robotsRules=parseRobots(await rr.text());else if(!robotsFetchStatusAllowed(rr.status))return{status:"BLOCKED",message:"robots.txt server error; fail closed."};}
+  try{const rr=await safeFetch(parsed.origin+"/robots.txt",{headers:{"User-Agent":"AethericaBrowser (+https://github.com/aetherica/x)"}},this.allowLocalhost,this.torSocksUrl,this.clearnetFetch);if(robotsFetchStatusAllowed(rr.status)&&rr.ok)robotsRules=parseRobots(await rr.text());else if(!robotsFetchStatusAllowed(rr.status))return{status:"BLOCKED",message:"robots.txt server error; fail closed."};}
   catch(e){return{status:"BLOCKED",message:"Could not safely check robots.txt: "+(e instanceof Error?e.message:"error")};}
   if(parsed.pathname!=="/robots.txt"&&!decideRobots(parsed.pathname+parsed.search,robotsRules).allowed)return{status:"BLOCKED",message:"robots.txt disallows this path."};
+  // Firefox resolves and follows the destination itself after this check. The address-pinned fetch
+  // only covers code-owned requests (robots.txt, downloads); a non-Tor navigation therefore depends
+  // on host egress policy rather than client-side IP pinning.
   await this.start();this.requestedUrl=target;this.lastUsed=Date.now();
   await this.command("/session/"+this.sessionId+"/url","POST",{url:target});
   this.lastRequest.set(parsed.origin,Date.now());this.pageCounters.set(key,count+1);
@@ -180,6 +189,6 @@ export class GeckoDriverEngine implements BrowserEngine {
  async type(options:TypeOptions):Promise<BrowserResult>{const textGuard=guardTypedText(String(options.text??""));if(textGuard.status!=="OK")return textGuard;await this.expireIfIdle();await this.start();const meta=await this.script<{type:string;name:string;id:string;label:string;autocomplete:string}>("const e=document.querySelector(arguments[0]);if(!e)return{};const l=e.labels&&e.labels[0];return{type:e.type||'',name:e.name||'',id:e.id||'',label:l?l.innerText:'',autocomplete:e.autocomplete||''};",[options.selector]);const guard=guardType(meta);if(guard.status!=="OK")return guard;const el=await this.find(options.selector);await this.command("/session/"+this.sessionId+"/element/"+el[ELEMENT]+"/clear","POST",{});await this.command("/session/"+this.sessionId+"/element/"+el[ELEMENT]+"/value","POST",{text:options.text,value:Array.from(options.text)});return{status:"OK"};}
  async submit(options:SubmitOptions):Promise<BrowserResult>{const guard=guardSubmit(options.confirm);if(guard.status!=="OK")return guard;await this.expireIfIdle();await this.start();const selector=options.selector??"form";const form=await this.script<boolean>("const e=document.querySelector(arguments[0]);return !!e && e.tagName.toLowerCase()==='form';",[selector]);if(!form)return{status:"ERROR",message:"Selector must identify a form element."};await this.script<void>("document.querySelector(arguments[0]).requestSubmit();",[selector]);const landed=await this.enforceCurrentUrl();if(landed)return landed;const text=await this.script<string>("return document.body ? document.body.innerText : '';");const challenge=challengeResult(text);return{status:challenge?.status??"OK",message:challenge?.message??"Submission explicitly confirmed."};}
  async screenshot(_options:ScreenshotOptions={}):Promise<BrowserResult<{path:string}>>{await this.expireIfIdle();await this.start();const b64=await this.command<string>("/session/"+this.sessionId+"/screenshot");await mkdir(SAFE_DIR,{recursive:true});const path=join(SAFE_DIR,"screenshot-"+Date.now()+".png");await writeFile(path,Buffer.from(b64,"base64"));return{status:"OK",data:{path}};}
- async download(options:DownloadOptions):Promise<BrowserResult<{path:string;size:number;content_type:string}>>{const g=guardUrl(options.url,false,this.allowLocalhost,Boolean(this.torSocksUrl));if(g.status!=="OK")return{status:g.status,message:g.message};const sharedCheck=await sharedUrlCheck(options.url,this.allowLocalhost,Boolean(this.torSocksUrl));if(!sharedCheck.ok)return{status:"BLOCKED",message:sharedCheck.reason};try{const r=await safeFetch(sharedCheck.url.toString(),{},this.allowLocalhost,this.torSocksUrl);if(!r.ok)return{status:"ERROR",message:"Download HTTP "+r.status};const type=r.headers.get("content-type")??"application/octet-stream",filename=cleanFilename(options.filename??new URL(g.data!.url).pathname.split("/").pop()??"download");const chunks:Uint8Array[]=[];let total=0;const reader=r.body?.getReader();if(reader)for(;;){const{done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>10*1024*1024){await reader.cancel();return{status:"BLOCKED",message:"Download size exceeded 10 MiB."};}chunks.push(value);}const check=guardDownload(filename,type,total,Boolean(this.torSocksUrl)&&new URL(sharedCheck.url).hostname.endsWith(".onion"));if(check.status!=="OK")return{status:check.status,message:check.message};await mkdir(join(SAFE_DIR,"downloads"),{recursive:true});const path=join(SAFE_DIR,"downloads",filename);await writeFile(path,Buffer.concat(chunks.map(c=>Buffer.from(c))));return{status:"OK",data:{path,size:total,content_type:type}};}catch(e){return{status:"ERROR",message:e instanceof Error?e.message:"Download failed"}}}
+ async download(options:DownloadOptions):Promise<BrowserResult<{path:string;size:number;content_type:string}>>{const g=guardUrl(options.url,false,this.allowLocalhost,Boolean(this.torSocksUrl));if(g.status!=="OK")return{status:g.status,message:g.message};const sharedCheck=await sharedUrlCheck(options.url,this.allowLocalhost,Boolean(this.torSocksUrl));if(!sharedCheck.ok)return{status:"BLOCKED",message:sharedCheck.reason};try{const r=await safeFetch(sharedCheck.url.toString(),{},this.allowLocalhost,this.torSocksUrl,this.clearnetFetch);if(!r.ok)return{status:"ERROR",message:"Download HTTP "+r.status};const type=r.headers.get("content-type")??"application/octet-stream",filename=cleanFilename(options.filename??new URL(g.data!.url).pathname.split("/").pop()??"download");const chunks:Uint8Array[]=[];let total=0;const reader=r.body?.getReader();if(reader)for(;;){const{done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>10*1024*1024){await reader.cancel();return{status:"BLOCKED",message:"Download size exceeded 10 MiB."};}chunks.push(value);}const check=guardDownload(filename,type,total,Boolean(this.torSocksUrl)&&new URL(sharedCheck.url).hostname.endsWith(".onion"));if(check.status!=="OK")return{status:check.status,message:check.message};await mkdir(join(SAFE_DIR,"downloads"),{recursive:true});const path=join(SAFE_DIR,"downloads",filename);await writeFile(path,Buffer.concat(chunks.map(c=>Buffer.from(c))));return{status:"OK",data:{path,size:total,content_type:type}};}catch(e){return{status:e instanceof BlockedAddressError?"BLOCKED":"ERROR",message:e instanceof Error?e.message:"Download failed"}}}
  async close():Promise<void>{if(this.sessionId){const id=this.sessionId;this.sessionId=null;await fetch(this.endpoint+"/session/"+id,{method:"DELETE"}).catch(()=>{});}this.pageCounters.clear();this.lastRequest.clear();}
 }

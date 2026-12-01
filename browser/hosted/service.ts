@@ -116,10 +116,18 @@ export async function createHostedBrowserService(options:{
   const reconcileIntervalMs=bounded(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS,"AETHERICA_BROWSER_RECONCILE_INTERVAL_MS",60_000,5_000,60*60_000);
   const artifactRetentionMs=bounded(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS,"AETHERICA_BROWSER_ARTIFACT_RETENTION_MS",15*60_000,60_000,24*60*60_000);
   const store=new SqliteBrowserSessionStore(join(dataDir,"browser-sessions.sqlite"));
+  // A reservation only records an in-flight create() in this process; a restart cannot have one, and
+  // a reservation persisted by a crashed process would otherwise consume the owner's capacity forever.
+  await store.releaseStaleReservations();
   const sessions=new BrowserSessionManager(providers,store,maxSessions,{ttlMs,...(options.now?{now:options.now}:{})});
   const runtime=new BrowserRuntime(sessions,options.engineFactory,{actionTimeoutMs});
   const registry=new BrowserToolRegistry(runtime);
-  const reconcile=()=>sessions.reconcile();
+  const reconcile=async()=>{
+    const summary=await sessions.reconcile();
+    // Release engines for sessions reconciliation just removed; otherwise they stay open untracked.
+    await runtime.reapEngines().catch(()=>{});
+    return summary;
+  };
 
   // Restart recovery: reconcile existing records and remove artifacts left by a crash.
   await reconcile().catch(()=>{ /* provider state stays fail-closed; resolve() refuses unreconciled sessions */ });

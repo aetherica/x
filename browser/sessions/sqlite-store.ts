@@ -113,6 +113,16 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
     }
   }
 
+  /**
+   * Drop reservations left by a process that died between reserve() and put(). A reservation only
+   * records an in-flight create() in the current process, so none can legitimately survive a restart;
+   * keeping them would permanently consume the owner's capacity.
+   */
+  async releaseStaleReservations(): Promise<void> {
+    this.assertOpen();
+    this.db.exec("DELETE FROM browser_session_reservations");
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

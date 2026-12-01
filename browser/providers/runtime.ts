@@ -1,7 +1,14 @@
 import type { BrowserEngine, BrowserResult, OpenOptions, ReadOptions, ClickOptions, TypeOptions, SubmitOptions, ScreenshotOptions, DownloadOptions } from "../core/types.ts";
+import { BrowserProviderError } from "../providers/contract.ts";
 import { BrowserSessionManager, type PublicSessionHandle } from "../sessions/manager.ts";
 
 export type BrowserEngineFactory = (cdpUrl: string) => BrowserEngine;
+
+interface EngineEntry {
+  ownerId: string;
+  sessionId: string;
+  engine: BrowserEngine;
+}
 
 /** A browser action exceeded its per-action time budget and the engine was closed. */
 export class BrowserActionTimeoutError extends Error {
@@ -24,7 +31,7 @@ export class BrowserRuntime {
   private readonly sessions: BrowserSessionManager;
   private readonly engineFactory: BrowserEngineFactory | null;
   private readonly actionTimeoutMs: number;
-  private readonly engines = new Map<string,BrowserEngine>();
+  private readonly engines = new Map<string,EngineEntry>();
   private readonly queues = new Map<string,Promise<unknown>>();
 
   constructor(sessions: BrowserSessionManager, engineFactory?: BrowserEngineFactory, options: { actionTimeoutMs?: number } = {}) {
@@ -48,7 +55,7 @@ export class BrowserRuntime {
     const handle = await this.sessions.create(ownerId);
     try {
       const remote = await this.sessions.resolve(ownerId,handle.sessionId);
-      this.engines.set(this.key(ownerId,handle.sessionId),await this.makeEngine(remote.cdpUrl));
+      this.engines.set(this.key(ownerId,handle.sessionId),{ownerId,sessionId:handle.sessionId,engine:await this.makeEngine(remote.cdpUrl)});
       return handle;
     } catch (error) {
       await this.sessions.close(ownerId,handle.sessionId).catch(()=>{});
@@ -86,25 +93,54 @@ export class BrowserRuntime {
   close(ownerId:string,sessionId:string):Promise<void> {
     return this.enqueue(ownerId,sessionId,async()=>{
       const key=this.key(ownerId,sessionId);
-      const engine=this.engines.get(key);
+      const entry=this.engines.get(key);
       this.engines.delete(key);
-      try { await engine?.close(); }
+      try { await entry?.engine.close(); }
       finally { await this.sessions.close(ownerId,sessionId); }
     });
+  }
+
+  /**
+   * Close engines whose session record reconciliation removed (expired or orphaned). Without this the
+   * provider browser connection stays open after its session row is gone, because only close() knows
+   * the owner-scoped key.
+   */
+  async reapEngines():Promise<void> {
+    const live=new Set((await this.sessions.listActive()).map(record=>this.key(record.ownerId,record.handle)));
+    for (const [key,entry] of [...this.engines]) {
+      if (live.has(key)) continue;
+      this.engines.delete(key);
+      await entry.engine.close().catch(()=>{});
+    }
   }
 
   private async run<T extends BrowserResult>(ownerId:string,sessionId:string,action:(engine:BrowserEngine)=>Promise<T>):Promise<T> {
     return this.enqueue(ownerId,sessionId,async()=>{
       // resolve() enforces owner/session isolation and fail-closed provider state before every operation.
-      const remote=await this.sessions.resolve(ownerId,sessionId);
-      const key=this.key(ownerId,sessionId);
-      let engine=this.engines.get(key);
-      if (!engine) {
-        engine=await this.makeEngine(remote.cdpUrl);
-        this.engines.set(key,engine);
+      let remote;
+      try {
+        remote=await this.sessions.resolve(ownerId,sessionId);
+      } catch (error) {
+        // A session the manager has already removed must not keep a live engine behind.
+        if (error instanceof BrowserProviderError && (error.statusCode===404 || error.statusCode===410)) await this.dropEngine(ownerId,sessionId);
+        throw error;
       }
-      return this.withBudget(key,()=>action(engine));
+      const key=this.key(ownerId,sessionId);
+      let entry=this.engines.get(key);
+      if (!entry) {
+        entry={ownerId,sessionId,engine:await this.makeEngine(remote.cdpUrl)};
+        this.engines.set(key,entry);
+      }
+      return this.withBudget(key,()=>action(entry.engine));
     });
+  }
+
+  private async dropEngine(ownerId:string,sessionId:string):Promise<void> {
+    const key=this.key(ownerId,sessionId);
+    const entry=this.engines.get(key);
+    if (!entry) return;
+    this.engines.delete(key);
+    await entry.engine.close().catch(()=>{});
   }
 
   /** Bound one action; on timeout the engine is closed so the next call reconnects cleanly. */
@@ -123,9 +159,9 @@ export class BrowserRuntime {
       return await Promise.race([pending,timeout]);
     } catch(error) {
       if (error instanceof BrowserActionTimeoutError) {
-        const engine=this.engines.get(key);
+        const entry=this.engines.get(key);
         this.engines.delete(key);
-        await engine?.close().catch(()=>{});
+        await entry?.engine.close().catch(()=>{});
       }
       throw error;
     } finally {
