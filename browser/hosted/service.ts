@@ -45,7 +45,7 @@ const REQUIRED_EGRESS_ATTESTATION = "restricted-public-only";
 function providerOrder(raw?: string): Array<"steel"|"hyperbrowser"|"browserbase"|"geckodriver"> {
   const values=raw ? raw.split(",").map(x=>x.trim()).filter(Boolean) : ["hyperbrowser"];
   if (!values.length || values.some(x=>!PROVIDERS.has(x)) || new Set(values).size!==values.length) {
-    throw new Error("AETHERICA_BROWSER_PROVIDER_ORDER must be a unique comma-separated list of steel,hyperbrowser,browserbase.");
+    throw new Error("AETHERICA_BROWSER_PROVIDER_ORDER must be a unique list of steel,hyperbrowser,browserbase or geckodriver.");
   }
   return values as Array<"steel"|"hyperbrowser"|"browserbase"|"geckodriver">;
 }
