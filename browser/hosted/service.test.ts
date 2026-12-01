@@ -23,6 +23,28 @@ test("hosted service composes registry and durable store without starting provid
   }
 });
 
+test("hosted service composes the local Firefox/Tor provider without external browser fallbacks",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-gecko-"));
+  const service=await createHostedBrowserService({dataDir:dir,env:{
+    AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver",
+    TOR_SOCKS_URL:"socks5h://127.0.0.1:9050",
+    AETHERICA_GECKODRIVER_URL:"http://127.0.0.1:4444"
+  }});
+  try {
+    assert.deepEqual(service.providers.health().map(x=>x.provider),["geckodriver"]);
+    assert.deepEqual(service.providers.health().map(x=>x.status),["configured"]);
+    assert.equal(service.registry.list().length,10);
+  } finally { service.close(); await rm(dir,{recursive:true,force:true}); }
+});
+
+test("hosted service refuses Tor provider without SOCKS5h or with external provider fallback",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-gecko-gate-"));
+  try {
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver"}}),/TOR_SOCKS_URL/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver,hyperbrowser",TOR_SOCKS_URL:"socks5h://127.0.0.1:9050"}}),/only Browser MCP provider/);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
 test("hosted service rejects invalid provider order and concurrency limits",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-config-"));
   try {
