@@ -57,7 +57,10 @@ try {
     });
     const sourceBody = await sourceResponse.json().catch(() => ({}));
     const source = typeof sourceBody.value === "string" ? sourceBody.value : "";
-    if (/"IsTor"\s*:\s*true/i.test(source)) { verified = true; break; }
+    const isTor = /"IsTor"\s*:\s*true/i.test(source);
+    const isTorBanner = /Congratulations.*configured to use Tor/i.test(source);
+    process.stdout.write("Firefox Tor preflight: source_status=" + sourceResponse.status + " source_length=" + source.length + " is_tor_json=" + isTor + " tor_banner=" + isTorBanner + "\\n");
+    if (isTor || isTorBanner) { verified = true; break; }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   if (!verified) throw new Error("Firefox navigation did not verify a Tor exit at check.torproject.org; refusing to start Browser MCP.");
