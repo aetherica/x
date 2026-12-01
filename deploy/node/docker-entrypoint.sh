@@ -1,38 +1,74 @@
 #!/bin/sh
-# Starts a private Tor SOCKS5h listener for DL04 when TOR_ENABLED=1.
-# The listener is bound to loopback only; it is never exposed as a public proxy.
+# Starts private Tor and (optionally) loopback-only Firefox WebDriver services.
 set -eu
 
-if [ "${TOR_ENABLED:-0}" = "1" ]; then
-	TOR_DIR="${DATA_DIR:-/data}/tor"
-	TOR_LOG="$TOR_DIR/tor.log"
-	mkdir -p "$TOR_DIR"
-	chmod 700 "$TOR_DIR"
-	# Never trust a previous container's persisted bootstrap marker.
-	: > "$TOR_LOG"
-	# Keep Tor in the foreground as a child so the current process's bootstrap
-	# state and diagnostics are visible. Do not daemonize and do not open a public SOCKS port.
-	tor --SocksPort 127.0.0.1:9050 --DataDirectory "$TOR_DIR" --Log "notice stdout" --RunAsDaemon 0 > "$TOR_LOG" 2>&1 &
-	TOR_PID=$!
-	tail -n 0 -F "$TOR_LOG" &
-	TAIL_PID=$!
-	i=0
-	until grep -q "Bootstrapped 100%" "$TOR_LOG"; do
-		if ! kill -0 "$TOR_PID" 2>/dev/null; then
-			echo "Tor exited before bootstrap completed; last Tor log lines follow:" >&2
-			tail -n 50 "$TOR_LOG" >&2 || true
-			exit 1
-		fi
-		i=$((i + 1))
-		if [ "$i" -gt 240 ]; then
-			echo "Tor did not bootstrap within 240 seconds; refusing to start with a non-functional onion route." >&2
-			tail -n 50 "$TOR_LOG" >&2 || true
-			kill "$TOR_PID" 2>/dev/null || true
-			exit 1
-		fi
-		sleep 1
-	done
-	echo "Tor bootstrap completed; SOCKS5h is ready on 127.0.0.1:9050."
+TOR_PID=""
+TAIL_PID=""
+GECKO_PID=""
+APP_PID=""
+
+cleanup() {
+  [ -z "$APP_PID" ] || kill "$APP_PID" 2>/dev/null || true
+  [ -z "$GECKO_PID" ] || kill "$GECKO_PID" 2>/dev/null || true
+  [ -z "$TOR_PID" ] || kill "$TOR_PID" 2>/dev/null || true
+  [ -z "$TAIL_PID" ] || kill "$TAIL_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+if [ "\${TOR_ENABLED:-0}" = "1" ]; then
+  TOR_DIR="\${DATA_DIR:-/data}/tor"
+  TOR_LOG="$TOR_DIR/tor.log"
+  mkdir -p "$TOR_DIR"
+  chmod 700 "$TOR_DIR"
+  : > "$TOR_LOG"
+  tor --SocksPort 127.0.0.1:9050 --DataDirectory "$TOR_DIR" --Log "notice stdout" --RunAsDaemon 0 > "$TOR_LOG" 2>&1 &
+  TOR_PID=$!
+  tail -n 0 -F "$TOR_LOG" &
+  TAIL_PID=$!
+  i=0
+  until grep -q "Bootstrapped 100%" "$TOR_LOG"; do
+    if ! kill -0 "$TOR_PID" 2>/dev/null; then
+      echo "Tor exited before bootstrap completed; refusing to start application." >&2
+      tail -n 50 "$TOR_LOG" >&2 || true
+      exit 1
+    fi
+    i=$((i + 1))
+    if [ "$i" -gt 240 ]; then
+      echo "Tor did not bootstrap within 240 seconds; refusing to start application." >&2
+      tail -n 50 "$TOR_LOG" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "Tor bootstrap completed; SOCKS5h ready on 127.0.0.1:9050."
 fi
 
-exec "$@"
+if [ "\${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "\${AETHERICA_BROWSER_MCP_ENABLED:-false}" = "true" ]; then
+  if [ "\${AETHERICA_BROWSER_PROVIDER_ORDER:-hyperbrowser}" = "geckodriver" ]; then
+    if [ "\${TOR_ENABLED:-0}" != "1" ] || [ "\${TOR_SOCKS_URL:-}" != "socks5h://127.0.0.1:9050" ]; then
+      echo "GeckoDriver Browser MCP requires TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050." >&2
+      exit 1
+    fi
+    geckodriver --host 127.0.0.1 --port 4444 --log error > "\${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
+    GECKO_PID=$!
+    i=0
+    until curl -fsS http://127.0.0.1:4444/status >/dev/null 2>&1; do
+      if ! kill -0 "$GECKO_PID" 2>/dev/null; then
+        echo "GeckoDriver exited before becoming ready." >&2
+        tail -n 50 "\${DATA_DIR:-/data}/geckodriver.log" >&2 || true
+        exit 1
+      fi
+      i=$((i + 1))
+      if [ "$i" -gt 30 ]; then
+        echo "GeckoDriver did not become ready within 30 seconds." >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    echo "Firefox WebDriver ready on loopback 127.0.0.1:4444; Firefox sessions require Tor SOCKS5h."
+  fi
+fi
+
+"$@" &
+APP_PID=$!
+wait "$APP_PID"
