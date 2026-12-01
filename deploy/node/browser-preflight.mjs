@@ -59,7 +59,7 @@ try {
     const source = typeof sourceBody.value === "string" ? sourceBody.value : "";
     const isTor = /"IsTor"\s*:\s*true/i.test(source);
     const isTorBanner = /Congratulations.*configured to use Tor/i.test(source);
-    process.stdout.write("Firefox Tor preflight: source_status=" + sourceResponse.status + " source_length=" + source.length + " is_tor_json=" + isTor + " tor_banner=" + isTorBanner + "\\n");
+    process.stdout.write("Firefox Tor preflight: source_status=" + sourceResponse.status + " source_length=" + source.length + " is_tor_json=" + isTor + " tor_banner=" + isTorBanner + "\n");
     if (isTor || isTorBanner) { verified = true; break; }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
