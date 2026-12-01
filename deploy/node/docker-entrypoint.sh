@@ -66,6 +66,7 @@ if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP
       sleep 1
     done
     echo "Firefox WebDriver ready on loopback 127.0.0.1:4444; Firefox sessions require Tor SOCKS5h."
+    node /app/deploy/node/browser-preflight.mjs
   fi
 fi
 
