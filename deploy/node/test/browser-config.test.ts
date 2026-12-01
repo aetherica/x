@@ -56,6 +56,18 @@ test("enabling Browser MCP requires the operator egress proxy and Hyperbrowser-o
         assert.throws(() => loadConfig(env({ ...base, HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443", AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser,browserbase" })), /must be hyperbrowser/);
 });
 
+test("Firefox/Tor provider requires loopback SOCKS5h and loopback GeckoDriver", () => {
+        const base = { AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_ORDER: "geckodriver", TOR_ENABLED: "1", TOR_SOCKS_URL: "socks5h://127.0.0.1:9050" };
+        const config = loadConfig(env(base));
+        assert.equal(config.browserMcp.enabled, true);
+        assert.equal(config.browserMcp.env.TOR_SOCKS_URL, "socks5h://127.0.0.1:9050");
+        assert.throws(() => loadConfig(env({ ...base, TOR_ENABLED: "0" })), /TOR_ENABLED=1/);
+        assert.throws(() => loadConfig(env({ ...base, TOR_SOCKS_URL: "socks5://127.0.0.1:9050" })), /TOR_ENABLED=1/);
+        assert.throws(() => loadConfig(env({ ...base, TOR_SOCKS_URL: "socks5h://proxy.example:9050" })), /loopback-local/);
+        assert.throws(() => loadConfig(env({ ...base, AETHERICA_GECKODRIVER_URL: "http://0.0.0.0:4444" })), /loopback HTTP only/);
+        assert.throws(() => loadConfig(env({ ...base, AETHERICA_BROWSER_PROVIDER_ORDER: "geckodriver,hyperbrowser" })), /geckodriver alone/);
+});
+
 test("valid Browser MCP configuration passes only the documented provider and lifecycle variables", () => {
         const config = loadConfig(env({
                 AETHERICA_BROWSER_MCP_ENABLED: "1",
