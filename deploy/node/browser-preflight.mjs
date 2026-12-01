@@ -20,7 +20,7 @@ const prefs = {
 };
 let sessionId;
 try {
-  process.stdout.write("Firefox Tor preflight: creating a headless Firefox session.\\n");
+  process.stdout.write("Firefox Tor preflight: creating a headless Firefox session.\n");
   const created = await fetch(endpoint + "/session", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -38,7 +38,7 @@ try {
   const createdBody = await created.json().catch(() => ({}));
   sessionId = createdBody.sessionId || createdBody.value?.sessionId;
   if (!created.ok || !sessionId) throw new Error("Firefox WebDriver could not create a Tor-configured browser session.");
-  process.stdout.write("Firefox Tor preflight: WebDriver session created; testing Tor exit route.\\n");
+  process.stdout.write("Firefox Tor preflight: WebDriver session created; testing Tor exit route.\n");
 
   const navigated = await fetch(endpoint + "/session/" + encodeURIComponent(sessionId) + "/url", {
     method: "POST",
@@ -47,7 +47,7 @@ try {
     signal: AbortSignal.timeout(30000),
   });
   if (!navigated.ok) throw new Error("Firefox could not navigate through the Tor SOCKS5h route.");
-  process.stdout.write("Firefox Tor preflight: page navigation completed; checking IsTor result.\\n");
+  process.stdout.write("Firefox Tor preflight: page navigation completed; checking IsTor result.\n");
 
   let verified = false;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -62,7 +62,7 @@ try {
   if (!verified) throw new Error("Firefox navigation did not verify a Tor exit at check.torproject.org; refusing to start Browser MCP.");
   process.stdout.write("Firefox Tor preflight passed: browser egress verified by check.torproject.org.\n");
 } catch (error) {
-  process.stderr.write("Firefox Tor preflight failed: " + (error instanceof Error ? error.message : "unknown error") + "\\n");
+  process.stderr.write("Firefox Tor preflight failed: " + (error instanceof Error ? error.message : "unknown error") + "\n");
   throw error;
 } finally {
   if (sessionId) {
