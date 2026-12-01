@@ -3,6 +3,10 @@ on:
   push:
     paths:
       - "browser/**"
+      - "deploy/node/browser-preflight.mjs"
+      - "deploy/node/docker-entrypoint.sh"
+      - "deploy/node/config.ts"
+      - "deploy/node/test/browser-config.test.ts"
       - ".github/workflows/browser-core.yml"
   pull_request:
     paths:
@@ -27,5 +31,6 @@ jobs:
         run: |
           bash -n browser/install-termux.sh
           sh -n deploy/node/docker-entrypoint.sh
+          node --check deploy/node/browser-preflight.mjs
       - name: Test Browser Core, GeckoDriver, provider adapters, hosted MCP and Tor config gates
         run: node --no-warnings --experimental-strip-types --test browser/core/*.test.ts browser/geckodriver/*.test.ts browser/providers/*.test.ts browser/routing/*.test.ts browser/sessions/*.test.ts browser/hosted/*.test.ts browser/*.test.ts deploy/node/test/browser-config.test.ts deploy/node/test/tor-fetch.test.ts
