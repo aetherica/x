@@ -36,6 +36,10 @@ export class BrowserRuntime {
   /** Load Playwright only on first actual browser-session creation/action, not service startup. */
   private async makeEngine(cdpUrl: string): Promise<BrowserEngine> {
     if (this.engineFactory) return this.engineFactory(cdpUrl);
+    if(cdpUrl.startsWith("webdriver://")){
+      const { GeckoDriverEngine } = await import("../geckodriver/engine.ts");
+      return new GeckoDriverEngine({endpoint:cdpUrl});
+    }
     const { CdpBrowserEngine } = await import("./cdp-engine.ts");
     return new CdpBrowserEngine(cdpUrl);
   }
