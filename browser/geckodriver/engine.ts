@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { createTorFetch, parseSocksUrl, socksConnect } from "../../deploy/node/tor-fetch.ts";
+import { createSocksFetch, parseSocksUrl, socksConnect } from "../../deploy/node/tor-fetch.ts";
 import { tmpdir } from "node:os";
 import { guardClick, guardDownload, guardSubmit, guardType, guardTypedText, guardUrl, challengeResult } from "../core/safety.ts";
 import { decideRobots, parseRobots, robotsFetchStatusAllowed, type RobotsRule } from "../core/robots.ts";
@@ -34,7 +34,7 @@ async function safeFetch(url: string, options: RequestInit = {}, allowLocalhost 
   // SOCKS5h transport only after canonicalization so the gateway is never contacted directly.
   const onion = check.url.hostname.toLowerCase().endsWith(".onion");
   if (onion && !torSocksUrl) throw new Error("Onion fetch requires TOR_SOCKS_URL; direct DNS/network access is refused.");
-  const fetcher = onion ? createTorFetch(torSocksUrl!) : fetch;
+  const fetcher = torSocksUrl ? createSocksFetch(torSocksUrl) : fetch;
   const response = await fetcher(check.url, { ...options, redirect: "manual" });
   if (![301,302,303,307,308].includes(response.status)) return response;
   const location = response.headers.get("location");
