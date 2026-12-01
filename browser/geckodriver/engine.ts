@@ -57,8 +57,15 @@ export class GeckoDriverEngine implements BrowserEngine {
  private torProxy: {host:string;port:number} | null;
  private pageCounters = new Map<string, number>();
  private lastRequest = new Map<string, number>();
- constructor(options: { endpoint?: string; allowLocalhost?: boolean; torSocksUrl?: string | null } = {}) {
-  this.endpoint = (options.endpoint ?? process.env.AETHERICA_GECKODRIVER_URL ?? "http://127.0.0.1:4444").replace(/\/$/,"");
+ constructor(options: { endpoint?: string; sessionId?: string; allowLocalhost?: boolean; torSocksUrl?: string | null } = {}) {
+  let configuredEndpoint=options.endpoint ?? process.env.AETHERICA_GECKODRIVER_URL ?? "http://127.0.0.1:4444";
+  if(configuredEndpoint.startsWith("webdriver://")){
+   const remote=new URL(configuredEndpoint);
+   options={...options,sessionId:remote.searchParams.get("sessionId") ?? undefined};
+   configuredEndpoint="http://"+remote.host;
+  }
+  this.endpoint = configuredEndpoint.replace(/\/$/,"");
+  this.sessionId=options.sessionId ?? null;
   this.allowLocalhost = options.allowLocalhost ?? process.env.AETHERICA_ALLOW_LOCALHOST === "1";
   this.torSocksUrl = options.torSocksUrl === undefined ? (process.env.TOR_SOCKS_URL?.trim() || null) : options.torSocksUrl;
   this.torProxy = this.torSocksUrl ? parseSocksUrl(this.torSocksUrl) : null;
