@@ -16,7 +16,9 @@ export function validateUrl(raw:string,options:{hosted?:boolean;allowLocalhost?:
  if(u.protocol!=="http:"&&u.protocol!=="https:")return{ok:false,reason:"Only HTTP(S) URLs are permitted"};
  if(u.username||u.password)return{ok:false,reason:"URLs containing credentials are forbidden"};
  if(u.port&&!["80","443","8080","8443"].includes(u.port))return{ok:false,reason:"Port is not permitted"};
- const onion=/^[a-z2-7]{56}\\.onion$/i.test(u.hostname);\n if(onion&&!options.allowOnion)return{ok:false,reason:"Onion destinations require an explicitly configured Tor route"};\n if(!onion&&isBlockedHost(u.hostname,options.hosted?false:(options.allowLocalhost??false)))return{ok:false,reason:"Private, local, reserved and metadata destinations are blocked"};
+ const onion=/^[a-z2-7]{56}\.onion$/i.test(u.hostname);
+ if(onion&&!options.allowOnion)return{ok:false,reason:"Onion destinations require an explicitly configured Tor route"};
+ if(!onion&&isBlockedHost(u.hostname,options.hosted?false:(options.allowLocalhost??false)))return{ok:false,reason:"Private, local, reserved and metadata destinations are blocked"};
  u.hash="";return{ok:true,url:u};
 }
 const SECRET=/password|passwd|passcode|otp|one[-_ ]?time[-_ ]?code|verification[-_ ]?code|secret|api[-_ ]?key|access[-_ ]?token|auth[-_ ]?token|credential/i;
