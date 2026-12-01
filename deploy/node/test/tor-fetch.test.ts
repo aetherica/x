@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as netServer, connect as netConnect, type AddressInfo } from "node:net";
 import { createServer as httpServer } from "node:http";
-import { createTorFetch, parseSocksUrl } from "../tor-fetch.ts";
+import { createSocksFetch, createTorFetch, parseSocksUrl } from "../tor-fetch.ts";
 
 async function fakeTor(target: number, reply = 0) {
 	const names: string[] = [];
@@ -43,6 +43,21 @@ test("tor fetch: onion name goes to the proxy (SOCKS5h, no local DNS); status, h
 		assert.deepEqual(tor.names, ["abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuv.onion:80"]);
 		await assert.rejects(f("https://example.com/", { redirect: "manual" }), /\.onion hosts only/);
 		await assert.rejects(f("http://a.onion/", {}), /redirect: "manual"/);
+	} finally {
+		tor.close();
+		web.close();
+	}
+});
+
+test("general Tor fetch routes validated clearnet hosts through SOCKS5h without local DNS", async () => {
+	const web = httpServer((req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end("through-tor"); });
+	await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
+	const tor = await fakeTor((web.address() as AddressInfo).port);
+	try {
+		const response = await createSocksFetch(tor.url)("http://example.com/robots.txt", { redirect: "manual" });
+		assert.equal(response.status, 200);
+		assert.equal(await response.text(), "through-tor");
+		assert.deepEqual(tor.names, ["example.com:80"]);
 	} finally {
 		tor.close();
 		web.close();
