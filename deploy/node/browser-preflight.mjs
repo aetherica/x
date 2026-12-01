@@ -27,6 +27,7 @@ try {
     body: JSON.stringify({
       capabilities: {
         alwaysMatch: {
+          browserName: "firefox",
           "moz:firefoxOptions": { args: ["-headless"], prefs },
           pageLoadStrategy: "eager",
           timeouts: { pageLoad: 45000, script: 45000, implicit: 0 },
