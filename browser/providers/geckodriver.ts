@@ -62,6 +62,7 @@ export class GeckoDriverProvider implements BrowserProvider {
       body: JSON.stringify({
         capabilities: {
           alwaysMatch: {
+            browserName: "firefox",
             "moz:firefoxOptions": { args: ["-headless"], prefs },
             timeouts: { pageLoad: timeout, script: timeout, implicit: 0 },
           },
