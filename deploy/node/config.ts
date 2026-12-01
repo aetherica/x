@@ -7,6 +7,8 @@ import { policyFromEnv } from "../cloudflare-ts/src/resilience.ts";
 import { DatabaseConfigError, parseDatabaseSettings, type DatabaseSettings } from "./pg-config.ts";
 
 export interface BrowserMcpEnvironment {
+	TOR_SOCKS_URL?: string;
+	AETHERICA_GECKODRIVER_URL?: string;
 	STEEL_API_KEY?: string;
 	STEEL_PROJECT_ID?: string;
 	HYPERBROWSER_API_KEY?: string;
@@ -137,22 +139,37 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	if (enabled && replicas !== 1) throw new ConfigError("AETHERICA_BROWSER_REPLICAS must be 1: the hosted Browser MCP session store is single-process SQLite and refuses multiple replicas");
 	if (enabled && int(env, "WEB_CONCURRENCY", 1, 1, 1024) !== 1) throw new ConfigError("WEB_CONCURRENCY must be 1 when AETHERICA_BROWSER_MCP_ENABLED is true: the hosted Browser MCP session store is single-process SQLite");
 	const browserEgress = (env.AETHERICA_BROWSER_PROVIDER_EGRESS ?? "").trim();
-	if (enabled && browserEgress !== "restricted-public-only") {
-		throw new ConfigError("AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only is required: the browser provider's egress and the host firewall must restrict connections to public internet addresses. Code cannot verify the provider network, so Browser MCP stays disabled without this attestation");
-	}
-	// Hyperbrowser is the only provider with a documented custom proxy, and that proxy is the egress control.
 	const browserOrder = (env.AETHERICA_BROWSER_PROVIDER_ORDER ?? "hyperbrowser").split(",").map((value) => value.trim()).filter(Boolean);
-	if (enabled && browserOrder.some((provider) => provider !== "hyperbrowser")) {
-		throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be hyperbrowser when Browser MCP is enabled: Steel and Browserbase sessions have no egress control this repository can verify");
+	const localFirefox = browserOrder.includes("geckodriver");
+	if (enabled && localFirefox) {
+		if (browserOrder.length !== 1) throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be geckodriver alone; external browser providers are forbidden as Tor fallbacks");
+		if (env.TOR_ENABLED !== "1" || !torSocksUrl || !torSocksUrl.toLowerCase().startsWith("socks5h://")) {
+			throw new ConfigError("TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050 are required for the Firefox/Tor Browser MCP provider");
+		}
+		const socks = new URL(torSocksUrl);
+		if (!["127.0.0.1", "localhost", "[::1]"].includes(socks.hostname)) throw new ConfigError("Firefox Tor SOCKS5h endpoint must be loopback-local to the browser runtime");
+		const geckoEndpoint = env.AETHERICA_GECKODRIVER_URL || "http://127.0.0.1:4444";
+		let gecko: URL;
+		try { gecko = new URL(geckoEndpoint); } catch { throw new ConfigError("AETHERICA_GECKODRIVER_URL must be a loopback HTTP URL"); }
+		if (gecko.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(gecko.hostname)) throw new ConfigError("AETHERICA_GECKODRIVER_URL must bind to loopback HTTP only");
+	} else if (enabled) {
+		if (browserEgress !== "restricted-public-only") {
+			throw new ConfigError("AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only is required: provider egress must restrict connections to public internet addresses");
+		}
+		if (browserOrder.length !== 1 || browserOrder[0] !== "hyperbrowser") {
+			throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be hyperbrowser when using hosted providers; only the Hyperbrowser custom-proxy path is supported");
+		}
 	}
 	const proxyServer = (env.HYPERBROWSER_PROXY_SERVER ?? "").trim();
-	if (enabled && !proxyServer) {
-		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when AETHERICA_BROWSER_MCP_ENABLED is true: sessions must leave through an operator-run egress proxy, because Hyperbrowser documents no session-level network policy");
+	if (enabled && !localFirefox && !proxyServer) {
+		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when the Hyperbrowser provider is enabled");
 	}
 	const browserMcp: BrowserMcpSettings = {
 		enabled,
 		replicas,
 		env: {
+			...(torSocksUrl ? { TOR_SOCKS_URL: torSocksUrl } : {}),
+			...(env.AETHERICA_GECKODRIVER_URL ? { AETHERICA_GECKODRIVER_URL: env.AETHERICA_GECKODRIVER_URL } : {}),
 			...(env.STEEL_API_KEY ? { STEEL_API_KEY: env.STEEL_API_KEY } : {}),
 			...(env.STEEL_PROJECT_ID ? { STEEL_PROJECT_ID: env.STEEL_PROJECT_ID } : {}),
 			...(env.HYPERBROWSER_API_KEY ? { HYPERBROWSER_API_KEY: env.HYPERBROWSER_API_KEY } : {}),
