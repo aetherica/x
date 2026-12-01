@@ -9,6 +9,7 @@ import { DatabaseConfigError, parseDatabaseSettings, type DatabaseSettings } fro
 export interface BrowserMcpEnvironment {
 	TOR_SOCKS_URL?: string;
 	AETHERICA_GECKODRIVER_URL?: string;
+	AETHERICA_BROWSER_EGRESS_MODE?: string;
 	STEEL_API_KEY?: string;
 	STEEL_PROJECT_ID?: string;
 	HYPERBROWSER_API_KEY?: string;
@@ -141,13 +142,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	const browserEgress = (env.AETHERICA_BROWSER_PROVIDER_EGRESS ?? "").trim();
 	const browserOrder = (env.AETHERICA_BROWSER_PROVIDER_ORDER ?? "hyperbrowser").split(",").map((value) => value.trim()).filter(Boolean);
 	const localFirefox = browserOrder.includes("geckodriver");
+	const egressMode = (env.AETHERICA_BROWSER_EGRESS_MODE ?? "").trim();
 	if (enabled && localFirefox) {
 		if (browserOrder.length !== 1) throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be geckodriver alone; external browser providers are forbidden as Tor fallbacks");
-		if (env.TOR_ENABLED !== "1" || !torSocksUrl || !torSocksUrl.toLowerCase().startsWith("socks5h://")) {
-			throw new ConfigError("TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050 are required for the Firefox/Tor Browser MCP provider");
+		const mode = egressMode || (torSocksUrl ? "tor" : "");
+		if (mode !== "tor" && mode !== "managed-proxy") {
+			throw new ConfigError("AETHERICA_BROWSER_EGRESS_MODE must be tor or managed-proxy for the Firefox/GeckoDriver Browser MCP provider");
 		}
-		const socks = new URL(torSocksUrl);
-		if (!["127.0.0.1", "localhost", "[::1]"].includes(socks.hostname)) throw new ConfigError("Firefox Tor SOCKS5h endpoint must be loopback-local to the browser runtime");
+		if (mode === "tor") {
+			if (env.TOR_ENABLED !== "1" || !torSocksUrl || !torSocksUrl.toLowerCase().startsWith("socks5h://")) {
+				throw new ConfigError("TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050 are required for the Firefox/Tor Browser MCP provider");
+			}
+			const socks = new URL(torSocksUrl);
+			if (!["127.0.0.1", "localhost", "[::1]"].includes(socks.hostname)) throw new ConfigError("Firefox Tor SOCKS5h endpoint must be loopback-local to the browser runtime");
+		}
 		const geckoEndpoint = env.AETHERICA_GECKODRIVER_URL || "http://127.0.0.1:4444";
 		let gecko: URL;
 		try { gecko = new URL(geckoEndpoint); } catch { throw new ConfigError("AETHERICA_GECKODRIVER_URL must be a loopback HTTP URL"); }
@@ -170,6 +178,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 		env: {
 			...(torSocksUrl ? { TOR_SOCKS_URL: torSocksUrl } : {}),
 			...(env.AETHERICA_GECKODRIVER_URL ? { AETHERICA_GECKODRIVER_URL: env.AETHERICA_GECKODRIVER_URL } : {}),
+			...(localFirefox && egressMode ? { AETHERICA_BROWSER_EGRESS_MODE: egressMode } : {}),
 			...(env.STEEL_API_KEY ? { STEEL_API_KEY: env.STEEL_API_KEY } : {}),
 			...(env.STEEL_PROJECT_ID ? { STEEL_PROJECT_ID: env.STEEL_PROJECT_ID } : {}),
 			...(env.HYPERBROWSER_API_KEY ? { HYPERBROWSER_API_KEY: env.HYPERBROWSER_API_KEY } : {}),

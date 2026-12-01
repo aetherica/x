@@ -96,3 +96,13 @@ test("valid Browser MCP configuration passes only the documented provider and li
         });
         assert.equal(JSON.stringify(config.browserMcp).includes("test-secret-not-real"), false);
 });
+
+test("Firefox clearnet provider requires the managed-proxy boundary and passes it through", () => {
+        const base = { AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_ORDER: "geckodriver", AETHERICA_BROWSER_EGRESS_MODE: "managed-proxy" };
+        const config = loadConfig(env(base));
+        assert.equal(config.browserMcp.enabled, true);
+        assert.equal(config.browserMcp.env.AETHERICA_BROWSER_EGRESS_MODE, "managed-proxy");
+        assert.throws(() => loadConfig(env({ ...base, AETHERICA_BROWSER_EGRESS_MODE: "unknown" })), /AETHERICA_BROWSER_EGRESS_MODE/);
+        assert.throws(() => loadConfig(env({ AETHERICA_BROWSER_MCP_ENABLED: "true", AETHERICA_BROWSER_PROVIDER_ORDER: "geckodriver" })), /AETHERICA_BROWSER_EGRESS_MODE/);
+        assert.throws(() => loadConfig(env({ ...base, AETHERICA_GECKODRIVER_URL: "http://10.0.0.5:4444" })), /loopback HTTP only/);
+});

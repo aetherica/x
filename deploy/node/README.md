@@ -241,8 +241,9 @@ Enable-time requirements (startup fails otherwise):
 | `AETHERICA_BROWSER_MCP_ENABLED` | `false` (default) or `true` |
 | `AETHERICA_BROWSER_REPLICAS` | must be `1`; `WEB_CONCURRENCY` must also be `1` |
 | `AETHERICA_BROWSER_PROVIDER_EGRESS` | must be `restricted-public-only` |
-| `AETHERICA_BROWSER_PROVIDER_ORDER` | must be `hyperbrowser` (Steel/Browserbase refused) |
-| `HYPERBROWSER_PROXY_SERVER` | required; operator forward proxy URL (`https`, `http` or `socks5`) |
+| `AETHERICA_BROWSER_PROVIDER_ORDER` | `hyperbrowser`, or `geckodriver` alone for local Firefox |
+| `AETHERICA_BROWSER_EGRESS_MODE` | for `geckodriver`: `tor` or `managed-proxy` |
+| `HYPERBROWSER_PROXY_SERVER` | required for `hyperbrowser`; operator forward proxy URL (`https`, `http` or `socks5`) |
 | `HYPERBROWSER_PROXY_USERNAME` / `HYPERBROWSER_PROXY_PASSWORD` | optional pair; set both or neither |
 | `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` | `3` (1–10) |
 | `AETHERICA_BROWSER_SESSION_TTL_SECONDS` | `900` (60–86400) |
@@ -258,10 +259,20 @@ are swept after the retention window and removed immediately after embedding; sh
 idempotent. A session whose provider state cannot be established fails closed with `503`; it is
 never assumed healthy.
 
-**Egress:** Hyperbrowser documents custom proxies (`proxyServer`, `proxyServerUsername`,
-`proxyServerPassword` on session creation) but no session-level network policy; `allowOut`,
-`denyOut` and `allowInternetAccess` are documented only for Sandboxes and IPv6 targets are
-unsupported there. Every session therefore carries `useProxy` plus the required
+**Egress, local Firefox (`AETHERICA_BROWSER_EGRESS_MODE=managed-proxy`):** the Node runtime starts
+an in-process forward proxy bound to `127.0.0.1` and configures Firefox to use it for every HTTP(S)
+request. The proxy resolves each name once, refuses every answer that is not globally routable IPv4,
+and connects to the verified address; it refuses loopback, RFC1918, link-local, cloud metadata,
+reserved ranges, mixed public/private answers and all IPv6. Firefox cannot bypass it: manual proxy
+for HTTP, HTTPS and FTP, empty bypass list, localhost hijacked into the proxy,
+`failover_direct=false`, and HTTP/3/QUIC, WebRTC, DNS prefetch, predictor and speculative
+connections disabled. Redirects and subresources re-enter the same proxy. Tor mode
+(`AETHERICA_BROWSER_EGRESS_MODE=tor`) is SOCKS5h-only with remote DNS and no direct fallback.
+
+**Egress, Hyperbrowser:** Hyperbrowser documents custom proxies (`proxyServer`,
+`proxyServerUsername`, `proxyServerPassword` on session creation) but no session-level network
+policy; `allowOut`, `denyOut` and `allowInternetAccess` are documented only for Sandboxes and IPv6
+targets are unsupported there. Every session therefore carries `useProxy` plus the required
 `HYPERBROWSER_PROXY_SERVER`. The proxy is the actual control and must:
 
 - resolve DNS itself and allow only globally routable IPv4 destinations;

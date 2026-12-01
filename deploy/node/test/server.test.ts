@@ -227,3 +227,36 @@ test("Browser MCP is a separate OAuth resource with a dedicated scope and no cro
 		await browser.shutdown("Browser MCP OAuth resource test");
 	}
 });
+
+test("Browser MCP mounts the local Firefox managed-proxy boundary without launching a browser session", async () => {
+        const browser = await startTestServer({
+                AETHERICA_BROWSER_MCP_ENABLED: "true",
+                AETHERICA_BROWSER_PROVIDER_ORDER: "geckodriver",
+                AETHERICA_BROWSER_EGRESS_MODE: "managed-proxy",
+                AETHERICA_GECKODRIVER_URL: "http://127.0.0.1:4444",
+        });
+        try {
+                const base = browser.url;
+                const unauth = await fetch(`${base}/browser-mcp`, {
+                        method: "POST",
+                        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+                        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+                });
+                assert.equal(unauth.status, 401);
+                assert.match(unauth.headers.get("www-authenticate") ?? "", /oauth-protected-resource\/browser-mcp/);
+                const meta = await (await fetch(`${base}/.well-known/oauth-protected-resource/browser-mcp`)).json() as Record<string, unknown>;
+                assert.equal(meta.resource, `${base}/browser-mcp`);
+                assert.deepEqual(meta.scopes_supported, ["browser:access"]);
+                const token = await issueToken(browser, "managed-owner", { resource: `${base}/browser-mcp`, scope: ["browser:access"] });
+                const listed = await fetch(`${base}/browser-mcp`, {
+                        method: "POST",
+                        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+                        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+                });
+                assert.equal(listed.status, 200);
+                const body = await listed.json() as { result?: { tools?: unknown[] } };
+                assert.equal(body.result?.tools?.length, 10);
+        } finally {
+                await browser.shutdown("managed proxy browser test");
+        }
+});

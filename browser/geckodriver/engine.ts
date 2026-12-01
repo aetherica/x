@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createSocksFetch, parseSocksUrl, socksConnect } from "../../deploy/node/tor-fetch.ts";
 import { BlockedAddressError, createGuardedFetch } from "../../deploy/node/guarded-fetch.ts";
+import { firefoxManagedProxyPrefs, firefoxTorPrefs, parseManagedProxyUrl, type LoopbackProxy } from "../egress/firefox.ts";
 import { tmpdir } from "node:os";
 import { guardClick, guardDownload, guardSubmit, guardType, guardTypedText, guardUrl, challengeResult } from "../core/safety.ts";
 import { decideRobots, parseRobots, robotsFetchStatusAllowed, type RobotsRule } from "../core/robots.ts";
@@ -60,11 +61,12 @@ export class GeckoDriverEngine implements BrowserEngine {
  private lastUsed = Date.now();
  private allowLocalhost: boolean;
  private torSocksUrl: string | null;
- private torProxy: {host:string;port:number} | null;
+ private torProxy: LoopbackProxy | null;
+ private egressProxy: LoopbackProxy | null;
  private readonly clearnetFetch: typeof fetch;
  private pageCounters = new Map<string, number>();
  private lastRequest = new Map<string, number>();
- constructor(options: { endpoint?: string; sessionId?: string; allowLocalhost?: boolean; torSocksUrl?: string | null; fetcher?: typeof fetch } = {}) {
+ constructor(options: { endpoint?: string; sessionId?: string; allowLocalhost?: boolean; torSocksUrl?: string | null; egressProxyUrl?: string | null; fetcher?: typeof fetch } = {}) {
   let configuredEndpoint=options.endpoint ?? process.env.AETHERICA_GECKODRIVER_URL ?? "http://127.0.0.1:4444";
   if(configuredEndpoint.startsWith("webdriver://")){
    const remote=new URL(configuredEndpoint);
@@ -74,11 +76,19 @@ export class GeckoDriverEngine implements BrowserEngine {
   this.endpoint = configuredEndpoint.replace(/\/$/,"");
   this.sessionId=options.sessionId ?? null;
   this.allowLocalhost = options.allowLocalhost ?? process.env.AETHERICA_ALLOW_LOCALHOST === "1";
-  this.torSocksUrl = options.torSocksUrl === undefined ? (process.env.TOR_SOCKS_URL?.trim() || null) : options.torSocksUrl;
+  const explicitEgress = options.egressProxyUrl;
+  this.torSocksUrl = options.torSocksUrl !== undefined
+   ? options.torSocksUrl
+   : (explicitEgress ? null : (process.env.TOR_SOCKS_URL?.trim() || null));
+  const egressProxyUrl = explicitEgress !== undefined
+   ? explicitEgress
+   : (this.torSocksUrl ? null : (process.env.AETHERICA_BROWSER_EGRESS_PROXY_URL?.trim() || null));
+  if(this.torSocksUrl && egressProxyUrl) throw new Error("Configure either Tor SOCKS5h or the managed egress proxy, not both.");
   this.clearnetFetch = options.fetcher ?? createGuardedFetch();
   this.torProxy = this.torSocksUrl ? parseSocksUrl(this.torSocksUrl) : null;
   if(this.torProxy && !["127.0.0.1","::1","localhost"].includes(this.torProxy.host.replace(/^\\[|\\]$/g,"").toLowerCase())) throw new Error("Firefox Tor SOCKS proxy must be a loopback listener in the same runtime.");
   if(this.torSocksUrl && !this.torSocksUrl.toLowerCase().startsWith("socks5h://")) throw new Error("Firefox Tor routing requires TOR_SOCKS_URL=socks5h://host:port.");
+  this.egressProxy = egressProxyUrl ? parseManagedProxyUrl(egressProxyUrl) : null;
  }
  private async command<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   if (!this.sessionId && path !== "/session") throw new Error("Browser session is not started");
@@ -97,20 +107,7 @@ export class GeckoDriverEngine implements BrowserEngine {
    const probe=await socksConnect(this.torProxy,"check.torproject.org",80);
    probe.destroy();
   }
-  const torPrefs=this.torProxy?{
-   "network.proxy.type":1,
-   "network.proxy.socks":this.torProxy.host,
-   "network.proxy.socks_port":this.torProxy.port,
-   "network.proxy.socks_version":5,
-   "network.proxy.socks_remote_dns":true,
-   "network.proxy.no_proxies_on":"",
-   "network.proxy.failover_direct":false,
-   "network.trr.mode":5,
-   "network.dns.disablePrefetch":true,
-   "network.prefetch-next":false,
-   "network.http.speculative-parallel-limit":0,
-   "browser.urlbar.speculativeConnect.enabled":false
-  }:{};
+  const proxyPrefs=this.torProxy?firefoxTorPrefs(this.torProxy):this.egressProxy?firefoxManagedProxyPrefs(this.egressProxy):{};
   const capabilities = {
    alwaysMatch: {
     "moz:firefoxOptions": {
@@ -121,7 +118,7 @@ export class GeckoDriverEngine implements BrowserEngine {
       "browser.download.useDownloadDir": true,
       "browser.helperApps.neverAsk.saveToDisk": "application/pdf,text/csv,application/json,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "pdfjs.disabled": true,
-      ...torPrefs
+      ...proxyPrefs
      }
     }
    }

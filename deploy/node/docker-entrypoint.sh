@@ -59,10 +59,25 @@ fi
 
 if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP_ENABLED:-false}" = "true" ]; then
   if [ "${AETHERICA_BROWSER_PROVIDER_ORDER:-hyperbrowser}" = "geckodriver" ]; then
-    if [ "${TOR_ENABLED:-0}" != "1" ] || [ "${TOR_SOCKS_URL:-}" != "socks5h://127.0.0.1:9050" ]; then
-      echo "GeckoDriver Browser MCP requires TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050." >&2
-      exit 1
+    EGRESS_MODE="${AETHERICA_BROWSER_EGRESS_MODE:-}"
+    if [ -z "$EGRESS_MODE" ]; then
+      if [ -n "${TOR_SOCKS_URL:-}" ]; then EGRESS_MODE="tor"; fi
     fi
+    case "$EGRESS_MODE" in
+      tor)
+        if [ "${TOR_ENABLED:-0}" != "1" ] || [ "${TOR_SOCKS_URL:-}" != "socks5h://127.0.0.1:9050" ]; then
+          echo "GeckoDriver Browser MCP in tor mode requires TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050." >&2
+          exit 1
+        fi
+        ;;
+      managed-proxy)
+        # The Node runtime starts the loopback managed egress proxy and fails closed if it cannot.
+        ;;
+      *)
+        echo "AETHERICA_BROWSER_EGRESS_MODE must be tor or managed-proxy for the geckodriver provider." >&2
+        exit 1
+        ;;
+    esac
     geckodriver --host 127.0.0.1 --port 4444 --log info > "${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
     GECKO_PID=$!
     tail -n 0 -F "${DATA_DIR:-/data}/geckodriver.log" &
@@ -82,7 +97,7 @@ if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP
       sleep 1
     done
     echo "Firefox WebDriver ready on loopback 127.0.0.1:4444; Firefox sessions require Tor SOCKS5h."
-    if [ "${AETHERICA_BROWSER_PREFLIGHT:-0}" = "1" ]; then node /app/deploy/node/browser-preflight.mjs; fi
+    if [ "${AETHERICA_BROWSER_PREFLIGHT:-0}" = "1" ] && [ "$EGRESS_MODE" = "tor" ]; then node /app/deploy/node/browser-preflight.mjs; fi
   fi
 fi
 

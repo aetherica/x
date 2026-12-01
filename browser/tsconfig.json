@@ -13,6 +13,7 @@
   },
   "include": [
     "core/**/*.ts",
+    "egress/**/*.ts",
     "geckodriver/**/*.ts",
     "providers/**/*.ts",
     "routing/**/*.ts",

@@ -26,7 +26,12 @@ Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25
 
 The Node runtime mounts the authenticated Browser MCP transport at `/browser-mcp` when `AETHERICA_BROWSER_MCP_ENABLED=true`. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica with persistent storage.
 
-The remote transport and provider composition are implemented, but end-to-end OAuth client acceptance and a real Firefox page-navigation smoke test remain release gates. The Firefox/Tor provider is selected explicitly with `AETHERICA_BROWSER_PROVIDER_ORDER=geckodriver`; it requires the same-container Tor SOCKS5h and loopback GeckoDriver processes documented below.
+The remote transport and provider composition are implemented, but end-to-end OAuth client acceptance and a real Firefox page-navigation smoke test remain release gates. The Firefox/GeckoDriver provider is selected explicitly with `AETHERICA_BROWSER_PROVIDER_ORDER=geckodriver`. It runs in one of two modes:
+
+- `AETHERICA_BROWSER_EGRESS_MODE=tor`: same-container Tor SOCKS5h, remote DNS, no direct fallback.
+- `AETHERICA_BROWSER_EGRESS_MODE=managed-proxy`: the Node runtime starts an in-process loopback forward proxy and Firefox is configured to use it for every HTTP(S) request. The proxy resolves each destination itself, refuses every answer that is not globally routable IPv4, and connects only to the verified address. Public IPv4 is allowed; loopback, RFC1918, link-local, cloud metadata, reserved ranges and all IPv6 are refused at connection time. This covers top-level navigation, redirects followed by Firefox and browser-originated subresources.
+
+Hosted provider engines (Hyperbrowser) cannot be network-constrained by this repository. They remain fail-closed on an operator-run proxy plus host firewall, and that external boundary must be proven in staging before any untrusted use.
 
 ## Firefox + Tor hosted mode
 
@@ -63,7 +68,10 @@ Android/Termux setup is optional developer experimentation, not a consumer requi
 - URL validation and source-layer classification reuse RIGOR-X policies.
 - Robots RFC9309: longest match, Allow wins ties; 5xx disallow, 4xx allow.
 - One-second host pacing; 20-page per site/path-prefix cap.
-- Private/reserved/metadata destinations blocked; redirect hops and final URLs rechecked. Hosted CDP navigation also resolves every public hostname and fails closed when DNS is empty/unavailable or returns any non-public address. Successful public DNS verdicts use a bounded short-TTL cache; failures are never cached. This is resolution-time defence only: it does not pin the browser provider's connection and cannot prevent DNS rebinding/TOCTOU. Hosted deployment additionally requires provider-side and OS/network egress restrictions.
+- Private/reserved/metadata destinations blocked; redirect hops and final URLs rechecked. Browser-owned Node fetches use connection-time address pinning.
+- Local Firefox clearnet mode uses a mandatory loopback forward proxy that resolves once, checks every answer, and connects to the verified IPv4 address. Firefox cannot bypass it: manual proxy for every protocol, empty bypass list, localhost hijacked into the proxy, `failover_direct=false`, and HTTP/3/QUIC, WebRTC, DNS prefetch, predictor and speculative connections disabled. Redirects and subresources pass through the same proxy and are rechecked.
+- Tor mode uses SOCKS5h only with remote DNS, an empty bypass list and no direct fallback.
+- Hosted CDP navigation also resolves every public hostname and fails closed when DNS is empty/unavailable or returns any non-public address. That is resolution-time defence and does not pin the provider's connection. Provider deployment still requires provider-side and OS/network egress restrictions; code cannot enforce a network it does not control.
 - Password, OTP, token, secret and hidden fields blocked. Submit requires explicit `confirm:true`.
 - CAPTCHA, login, age challenges and paywalls stop with `NEEDS_HUMAN`.
 - Downloads are limited to 10 MiB and PDF/CSV/JSON/TXT/DOCX/XLSX. The local GeckoDriver engine can use an explicitly configured Tor SOCKS5h route; v3 .onion navigation is enabled only when that route is present. I2P and Lokinet remain unsupported.

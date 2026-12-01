@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { HyperbrowserProvider } from "../providers/hyperbrowser.ts";
 import { GeckoDriverProvider } from "../providers/geckodriver.ts";
 import { requireEgressProxy } from "../providers/egress-proxy.ts";
+import { ManagedEgressProxy } from "../egress/managed-proxy.ts";
 import { ProviderRouter } from "../routing/provider-router.ts";
 import { BrowserSessionManager, type ReconcileSummary } from "../sessions/manager.ts";
 import { SqliteBrowserSessionStore } from "../sessions/sqlite-store.ts";
@@ -14,6 +15,8 @@ export interface HostedBrowserEnvironment {
   HYPERBROWSER_API_KEY?: string;
   TOR_SOCKS_URL?: string;
   AETHERICA_GECKODRIVER_URL?: string;
+  /** `tor` (SOCKS5h only) or `managed-proxy` (mandatory loopback egress proxy) for local Firefox. */
+  AETHERICA_BROWSER_EGRESS_MODE?: string;
   /** Operator-run forward proxy; required. Hyperbrowser has no documented session-level network policy. */
   HYPERBROWSER_PROXY_SERVER?: string;
   HYPERBROWSER_PROXY_USERNAME?: string;
@@ -34,6 +37,8 @@ export interface HostedBrowserService {
   sessions: BrowserSessionManager;
   store: SqliteBrowserSessionStore;
   providers: ProviderRouter;
+  /** Loopback URL of the in-process egress proxy when the local Firefox provider is in managed mode. */
+  egressProxyUrl: string | null;
   /** Expiry/orphan reconciliation; the initial recovery pass has already run before construction returns. */
   reconcile(): Promise<ReconcileSummary>;
   close(): void;
@@ -90,13 +95,24 @@ export async function createHostedBrowserService(options:{
     throw new Error("GeckoDriver/Tor must be the only Browser MCP provider; external browser providers are not allowed as fallbacks for onion-capable sessions.");
   }
   let providers: ProviderRouter;
+  let egressProxy: ManagedEgressProxy | null = null;
   if(localFirefox){
     const socks=env.TOR_SOCKS_URL?.trim()??"";
-    if(!socks.toLowerCase().startsWith("socks5h://")){
-      throw new Error("TOR_SOCKS_URL=socks5h://127.0.0.1:9050 is required for the geckodriver provider.");
+    const mode=(env.AETHERICA_BROWSER_EGRESS_MODE?.trim() || (socks ? "tor" : ""));
+    if(mode!=="tor" && mode!=="managed-proxy"){
+      throw new Error("AETHERICA_BROWSER_EGRESS_MODE must be tor or managed-proxy for the geckodriver provider.");
     }
-    const gecko=new GeckoDriverProvider({endpoint:env.AETHERICA_GECKODRIVER_URL,torSocksUrl:socks});
-    providers=new ProviderRouter([gecko],{order:["geckodriver"]});
+    if(mode==="tor" && !socks.toLowerCase().startsWith("socks5h://")){
+      throw new Error("TOR_SOCKS_URL=socks5h://127.0.0.1:9050 is required for the geckodriver provider in tor mode.");
+    }
+    if(mode==="tor"){
+      providers=new ProviderRouter([new GeckoDriverProvider({endpoint:env.AETHERICA_GECKODRIVER_URL,torSocksUrl:socks,egressProxyUrl:null})],{order:["geckodriver"]});
+    }else{
+      // The proxy is started here, not merely configured: Firefox is pointed at a listener that
+      // applies the address policy to every navigation and subresource connection.
+      egressProxy=await ManagedEgressProxy.start();
+      providers=new ProviderRouter([new GeckoDriverProvider({endpoint:env.AETHERICA_GECKODRIVER_URL,torSocksUrl:null,egressProxyUrl:egressProxy.url})],{order:["geckodriver"]});
+    }
   }else{
     if((env.AETHERICA_BROWSER_PROVIDER_EGRESS??"").trim()!==REQUIRED_EGRESS_ATTESTATION){
       throw new Error(`AETHERICA_BROWSER_PROVIDER_EGRESS must be ${REQUIRED_EGRESS_ATTESTATION}: the provider's browser egress and the host firewall must restrict connections to public internet addresses (no RFC1918, loopback, link-local/metadata or IPv6 ULA). Code cannot verify the provider network, so the service refuses to start without this attestation.`);
@@ -141,12 +157,13 @@ export async function createHostedBrowserService(options:{
   timer.unref?.();
 
   return {
-    registry,runtime,sessions,store,providers,reconcile,
+    registry,runtime,sessions,store,providers,egressProxyUrl:egressProxy?.url ?? null,reconcile,
     close:()=>{
       if(closed)return;
       closed=true;
       clearInterval(timer);
       store.close();
+      void egressProxy?.close().catch(()=>{});
     },
   };
 }

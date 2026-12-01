@@ -1,26 +1,43 @@
+import { connect as netConnect } from "node:net";
 import { BrowserProviderError, type BrowserProvider, type ProviderHealth, type ProviderSession, type ProviderSessionOptions } from "./contract.ts";
 import { parseSocksUrl, socksConnect } from "../../deploy/node/tor-fetch.ts";
+import { firefoxManagedProxyPrefs, firefoxTorPrefs, parseManagedProxyUrl, type LoopbackProxy } from "../egress/firefox.ts";
 
 /**
- * In-container Firefox/GeckoDriver provider. The WebDriver endpoint is loopback-only and
- * Firefox is configured with Tor SOCKS5h + remote DNS before the session is created.
+ * In-container Firefox/GeckoDriver provider. The WebDriver endpoint is loopback-only. Firefox
+ * either uses the Tor SOCKS5h route (onion mode) or a mandatory loopback managed egress proxy
+ * (clearnet mode); both have remote name resolution and no direct fallback.
  */
 export class GeckoDriverProvider implements BrowserProvider {
   readonly id = "geckodriver" as const;
   private readonly endpoint: string;
-  private readonly torSocksUrl: string;
-  private readonly proxy: { host: string; port: number };
+  private readonly torProxy: LoopbackProxy | null;
+  private readonly egressProxy: LoopbackProxy | null;
 
-  constructor(options: { endpoint?: string; torSocksUrl?: string } = {}) {
+  constructor(options: { endpoint?: string; torSocksUrl?: string | null; egressProxyUrl?: string | null } = {}) {
     this.endpoint = (options.endpoint ?? process.env.AETHERICA_GECKODRIVER_URL ?? "http://127.0.0.1:4444").replace(/\/$/, "");
-    this.torSocksUrl = options.torSocksUrl ?? process.env.TOR_SOCKS_URL ?? "";
-    if (!this.torSocksUrl.toLowerCase().startsWith("socks5h://")) {
-      throw new BrowserProviderError(this.id, "GeckoDriver requires TOR_SOCKS_URL=socks5h://127.0.0.1:9050.");
+    const explicitTor = options.torSocksUrl;
+    const explicitEgress = options.egressProxyUrl;
+    const torSocksUrl = explicitTor !== undefined
+      ? explicitTor
+      : (explicitEgress ? null : (process.env.TOR_SOCKS_URL?.trim() || null));
+    const egressProxyUrl = explicitEgress !== undefined
+      ? explicitEgress
+      : (explicitTor ? null : (process.env.AETHERICA_BROWSER_EGRESS_PROXY_URL?.trim() || null));
+    if (torSocksUrl && egressProxyUrl) {
+      throw new BrowserProviderError(this.id, "GeckoDriver accepts either TOR_SOCKS_URL or AETHERICA_BROWSER_EGRESS_PROXY_URL, not both.");
     }
-    this.proxy = parseSocksUrl(this.torSocksUrl);
-    if (!["127.0.0.1", "::1", "localhost"].includes(this.proxy.host.replace(/^\[|\]$/g, "").toLowerCase())) {
+    if (!torSocksUrl && !egressProxyUrl) {
+      throw new BrowserProviderError(this.id, "GeckoDriver requires TOR_SOCKS_URL=socks5h://127.0.0.1:9050 or a managed loopback egress proxy.");
+    }
+    this.torProxy = torSocksUrl ? parseSocksUrl(torSocksUrl) : null;
+    if (this.torProxy && !["127.0.0.1", "::1", "localhost"].includes(this.torProxy.host.replace(/^\[|\]$/g, "").toLowerCase())) {
       throw new BrowserProviderError(this.id, "The Tor SOCKS5h listener must be loopback-local to the Firefox runtime.");
     }
+    if (torSocksUrl && !torSocksUrl.toLowerCase().startsWith("socks5h://")) {
+      throw new BrowserProviderError(this.id, "GeckoDriver requires TOR_SOCKS_URL=socks5h://127.0.0.1:9050.");
+    }
+    this.egressProxy = egressProxyUrl ? parseManagedProxyUrl(egressProxyUrl) : null;
     const endpoint = new URL(this.endpoint);
     if (endpoint.protocol !== "http:" || !["127.0.0.1", "::1", "localhost"].includes(endpoint.hostname.replace(/^\[|\]$/g, "").toLowerCase())) {
       throw new BrowserProviderError(this.id, "GeckoDriver must bind to a loopback HTTP endpoint.");
@@ -37,24 +54,17 @@ export class GeckoDriverProvider implements BrowserProvider {
   }
 
   async createSession(options: ProviderSessionOptions = {}): Promise<ProviderSession> {
-    // A real SOCKS handshake must succeed before Firefox is allowed to start.
-    const probe = await socksConnect(this.proxy, "check.torproject.org", 80);
-    probe.destroy();
-    const prefs: Record<string, string | number | boolean> = {
-      "network.proxy.type": 1,
-      "network.proxy.socks": this.proxy.host,
-      "network.proxy.socks_port": this.proxy.port,
-      "network.proxy.socks_version": 5,
-      "network.proxy.socks_remote_dns": true,
-      "network.proxy.no_proxies_on": "",
-      "network.proxy.failover_direct": false,
-      "network.trr.mode": 5,
-      "network.dns.disablePrefetch": true,
-      "network.prefetch-next": false,
-      "network.http.speculative-parallel-limit": 0,
-      "browser.urlbar.speculativeConnect.enabled": false,
-      "browser.download.useDownloadDir": false,
-    };
+    if (this.torProxy) {
+      // A real SOCKS handshake must succeed before Firefox is allowed to start.
+      const probe = await socksConnect(this.torProxy, "check.torproject.org", 80);
+      probe.destroy();
+    } else if (this.egressProxy) {
+      // Fail closed if the mandatory proxy is not accepting connections.
+      await assertLoopbackListener(this.egressProxy);
+    }
+    const prefs: Record<string, string | number | boolean> = this.torProxy
+      ? firefoxTorPrefs(this.torProxy)
+      : { ...firefoxManagedProxyPrefs(this.egressProxy!), "browser.download.useDownloadDir": false };
     const timeout = Math.max(1_000, Math.min(options.timeoutMs ?? 45_000, 120_000));
     const response = await fetch(this.endpoint + "/session", {
       method: "POST",
@@ -102,4 +112,25 @@ export class GeckoDriverProvider implements BrowserProvider {
       throw new BrowserProviderError(this.id, "Firefox session could not be stopped.", response.status);
     }
   }
+}
+
+/** Fail closed when the mandatory loopback egress proxy is not accepting connections. */
+async function assertLoopbackListener(proxy: LoopbackProxy): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const socket = netConnect({ host: proxy.host, port: proxy.port });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new BrowserProviderError("geckodriver", "The managed egress proxy is not accepting connections."));
+    }, 2_000);
+    timer.unref?.();
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve();
+    });
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(new BrowserProviderError("geckodriver", "The managed egress proxy is not accepting connections: " + error.message));
+    });
+  });
 }

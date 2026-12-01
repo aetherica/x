@@ -37,12 +37,33 @@ test("hosted service composes the local Firefox/Tor provider without external br
   } finally { service.close(); await rm(dir,{recursive:true,force:true}); }
 });
 
-test("hosted service refuses Tor provider without SOCKS5h or with external provider fallback",async()=>{
+test("hosted service refuses a local Firefox provider without an explicit Tor or managed-proxy boundary",async()=>{
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-gecko-gate-"));
   try {
-    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver"}}),/TOR_SOCKS_URL/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver"}}),/AETHERICA_BROWSER_EGRESS_MODE/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver",AETHERICA_BROWSER_EGRESS_MODE:"tor"}}),/TOR_SOCKS_URL/);
+    await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver",AETHERICA_BROWSER_EGRESS_MODE:"unknown"}}),/AETHERICA_BROWSER_EGRESS_MODE/);
     await assert.rejects(()=>createHostedBrowserService({dataDir:dir,env:{AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver,hyperbrowser",TOR_SOCKS_URL:"socks5h://127.0.0.1:9050"}}),/only Browser MCP provider/);
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test("hosted service starts the enforceable loopback egress proxy for local Firefox clearnet mode",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-gecko-proxy-"));
+  const service=await createHostedBrowserService({dataDir:dir,env:{
+    AETHERICA_BROWSER_PROVIDER_ORDER:"geckodriver",
+    AETHERICA_BROWSER_EGRESS_MODE:"managed-proxy",
+    AETHERICA_GECKODRIVER_URL:"http://127.0.0.1:4444"
+  }});
+  try {
+    assert.match(service.egressProxyUrl??"",/^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.deepEqual(service.providers.health().map(x=>x.provider),["geckodriver"]);
+    assert.deepEqual(service.providers.health().map(x=>x.status),["configured"]);
+    assert.equal(service.registry.list().length,10);
+  } finally {
+    service.close();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    await rm(dir,{recursive:true,force:true});
+  }
 });
 
 test("hosted service rejects invalid provider order and concurrency limits",async()=>{
