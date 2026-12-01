@@ -15,7 +15,18 @@ cleanup() {
   [ -z "$TOR_PID" ] || kill "$TOR_PID" 2>/dev/null || true
   [ -z "$TAIL_PID" ] || kill "$TAIL_PID" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+on_term() {
+  if [ -n "$APP_PID" ]; then
+    kill -TERM "$APP_PID" 2>/dev/null || true
+    wait "$APP_PID" 2>/dev/null || true
+    APP_PID=""
+  fi
+  cleanup
+  exit 0
+}
+trap cleanup EXIT
+trap on_term TERM
+trap 'on_term; exit 130' INT
 
 if [ "${TOR_ENABLED:-0}" = "1" ]; then
   TOR_DIR="${DATA_DIR:-/data}/tor"
