@@ -28,9 +28,11 @@ async function sharedUrlCheck(raw:string,allowLocalhost=false,allowOnion=false):
 async function safeFetch(url: string, options: RequestInit = {}, allowLocalhost = false, torSocksUrl: string | null = null): Promise<Response> {
  let current = url;
  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-  const onion = (() => { try { return new URL(current).hostname.toLowerCase().endsWith(".onion"); } catch { return false; } })();
   const check = await sharedUrlCheck(current, allowLocalhost, Boolean(torSocksUrl));
   if (!check.ok) throw new Error("Blocked redirect: " + check.reason);
+  // checkUrl canonicalizes Tor2web gateways to the underlying onion host; select the
+  // SOCKS5h transport only after canonicalization so the gateway is never contacted directly.
+  const onion = check.url.hostname.toLowerCase().endsWith(".onion");
   if (onion && !torSocksUrl) throw new Error("Onion fetch requires TOR_SOCKS_URL; direct DNS/network access is refused.");
   const fetcher = onion ? createTorFetch(torSocksUrl!) : fetch;
   const response = await fetcher(check.url, { ...options, redirect: "manual" });
