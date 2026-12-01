@@ -24,9 +24,9 @@ Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25
 
 ## Hosted runtime status
 
-The engine, provider adapters, runtime and tool registry are implementation components. They are **not yet mounted into a separate authenticated remote MCP endpoint**. The SQLite session store is implemented but is not yet wired into a deployed service. Browser MCP still requires its own concrete OAuth issuer/resource/audience and token verifier, Node HTTP runtime mounting, network-level egress controls and host acceptance tests.
+The Node runtime mounts the authenticated Browser MCP transport at `/browser-mcp` when `AETHERICA_BROWSER_MCP_ENABLED=true`. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica with persistent storage.
 
-The existing RIGOR-X `/mcp` endpoint is a separate service. Browser MCP must not accept or reuse RIGOR-X access tokens as Browser MCP credentials.
+The remote transport and provider composition are implemented, but end-to-end OAuth client acceptance and a real Firefox page-navigation smoke test remain release gates. The Firefox/Tor provider is selected explicitly with `AETHERICA_BROWSER_PROVIDER_ORDER=geckodriver`; it requires the same-container Tor SOCKS5h and loopback GeckoDriver processes documented below.
 
 ## Firefox + Tor hosted mode
 
