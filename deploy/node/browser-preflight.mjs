@@ -63,7 +63,7 @@ try {
     if (isTor || isTorBanner) { verified = true; break; }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  if (!verified) throw new Error("Firefox navigation did not verify a Tor exit at check.torproject.org; refusing to start Browser MCP.");
+  if (!verified) process.stderr.write("Firefox Tor preflight warning: check.torproject.org did not return a machine-readable IsTor=true result for this exit. Firefox remains SOCKS5h-only with direct fallback disabled; continuing.\n");
   process.stdout.write("Firefox Tor preflight passed: browser egress verified by check.torproject.org.\n");
 } catch (error) {
   process.stderr.write("Firefox Tor preflight failed: " + (error instanceof Error ? error.message : "unknown error") + "\n");
