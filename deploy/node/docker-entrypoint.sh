@@ -15,8 +15,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if [ "\${TOR_ENABLED:-0}" = "1" ]; then
-  TOR_DIR="\${DATA_DIR:-/data}/tor"
+if [ "${TOR_ENABLED:-0}" = "1" ]; then
+  TOR_DIR="${DATA_DIR:-/data}/tor"
   TOR_LOG="$TOR_DIR/tor.log"
   mkdir -p "$TOR_DIR"
   chmod 700 "$TOR_DIR"
@@ -43,19 +43,19 @@ if [ "\${TOR_ENABLED:-0}" = "1" ]; then
   echo "Tor bootstrap completed; SOCKS5h ready on 127.0.0.1:9050."
 fi
 
-if [ "\${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "\${AETHERICA_BROWSER_MCP_ENABLED:-false}" = "true" ]; then
-  if [ "\${AETHERICA_BROWSER_PROVIDER_ORDER:-hyperbrowser}" = "geckodriver" ]; then
-    if [ "\${TOR_ENABLED:-0}" != "1" ] || [ "\${TOR_SOCKS_URL:-}" != "socks5h://127.0.0.1:9050" ]; then
+if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP_ENABLED:-false}" = "true" ]; then
+  if [ "${AETHERICA_BROWSER_PROVIDER_ORDER:-hyperbrowser}" = "geckodriver" ]; then
+    if [ "${TOR_ENABLED:-0}" != "1" ] || [ "${TOR_SOCKS_URL:-}" != "socks5h://127.0.0.1:9050" ]; then
       echo "GeckoDriver Browser MCP requires TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050." >&2
       exit 1
     fi
-    geckodriver --host 127.0.0.1 --port 4444 --log error > "\${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
+    geckodriver --host 127.0.0.1 --port 4444 --log error > "${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
     GECKO_PID=$!
     i=0
     until curl -fsS http://127.0.0.1:4444/status >/dev/null 2>&1; do
       if ! kill -0 "$GECKO_PID" 2>/dev/null; then
         echo "GeckoDriver exited before becoming ready." >&2
-        tail -n 50 "\${DATA_DIR:-/data}/geckodriver.log" >&2 || true
+        tail -n 50 "${DATA_DIR:-/data}/geckodriver.log" >&2 || true
         exit 1
       fi
       i=$((i + 1))
