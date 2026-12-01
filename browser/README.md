@@ -42,7 +42,7 @@ TOR_SOCKS_URL=socks5h://127.0.0.1:9050
 AETHERICA_GECKODRIVER_URL=http://127.0.0.1:4444
 ```
 
-The Node Docker image installs Firefox ESR and a pinned GeckoDriver release with a verified SHA-256 digest. The entrypoint starts Tor, waits for the current process to reach 100% bootstrap, then starts GeckoDriver on loopback only. The Browser MCP refuses startup unless the Tor and GeckoDriver settings are loopback-local and the provider is GeckoDriver alone.
+The Node Docker image installs Firefox ESR and a pinned GeckoDriver release with a verified SHA-256 digest. The entrypoint starts Tor, waits for the current process to reach 100% bootstrap, then starts GeckoDriver on loopback only. The Browser MCP refuses startup unless the Tor and GeckoDriver settings are loopback-local and the provider is GeckoDriver alone. Each browser session verifies a live SOCKS5h handshake before Firefox is created. Set AETHERICA_BROWSER_PREFLIGHT=1 to additionally run the optional check.torproject.org browser egress probe at container startup; it is off by default because Tor exit recognition at that external check site can vary.
 
 Each Firefox session is created with SOCKS5 version 5, proxy-side DNS resolution, an empty proxy-bypass list, direct-fallback disabled, DNS-over-HTTPS disabled, and speculative DNS/prefetch disabled. The provider performs a SOCKS handshake before creating Firefox. V3 .onion hosts are accepted only with this explicit Tor configuration; each redirect is revalidated and Tor2web gateway names are canonicalized to the underlying onion before fetch. I2P and Lokinet are not connected.
 
