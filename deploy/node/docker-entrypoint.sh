@@ -5,11 +5,13 @@ set -eu
 TOR_PID=""
 TAIL_PID=""
 GECKO_PID=""
+GECKO_LOG_PID=""
 APP_PID=""
 
 cleanup() {
   [ -z "$APP_PID" ] || kill "$APP_PID" 2>/dev/null || true
   [ -z "$GECKO_PID" ] || kill "$GECKO_PID" 2>/dev/null || true
+  [ -z "$GECKO_LOG_PID" ] || kill "$GECKO_LOG_PID" 2>/dev/null || true
   [ -z "$TOR_PID" ] || kill "$TOR_PID" 2>/dev/null || true
   [ -z "$TAIL_PID" ] || kill "$TAIL_PID" 2>/dev/null || true
 }
@@ -49,8 +51,10 @@ if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP
       echo "GeckoDriver Browser MCP requires TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050." >&2
       exit 1
     fi
-    geckodriver --host 127.0.0.1 --port 4444 --log error > "${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
+    geckodriver --host 127.0.0.1 --port 4444 --log info > "${DATA_DIR:-/data}/geckodriver.log" 2>&1 &
     GECKO_PID=$!
+    tail -n 0 -F "${DATA_DIR:-/data}/geckodriver.log" &
+    GECKO_LOG_PID=$!
     i=0
     until curl -fsS http://127.0.0.1:4444/status >/dev/null 2>&1; do
       if ! kill -0 "$GECKO_PID" 2>/dev/null; then
