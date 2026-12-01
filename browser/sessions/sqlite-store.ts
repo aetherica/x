@@ -120,7 +120,7 @@ export class SqliteBrowserSessionStore implements BrowserSessionStore {
   }
 
   private decode(row: Record<string, string>): BrowserSessionRecord {
-    if (!["steel", "hyperbrowser", "browserbase"].includes(row.provider)) throw new Error("Unknown provider in browser session store.");
+    if (!["steel", "hyperbrowser", "browserbase", "geckodriver"].includes(row.provider)) throw new Error("Unknown provider in browser session store.");
     return {
       handle: row.handle,
       ownerId: row.owner_id,
