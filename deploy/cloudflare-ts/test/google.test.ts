@@ -13,7 +13,7 @@ import {
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const idToken = (claims: Record<string, unknown>) => `${b64({ alg: "RS256" })}.${b64(claims)}.sig`;
 const NOW = 1_800_000_000;
-const good = { iss: "https://accounts.google.com", aud: "cid", sub: "1234567890", exp: NOW + 600, email: "A@Example.com", email_verified: true };
+const good = { iss: "https://accounts.google.com", aud: "cid", sub: "1234567890", exp: NOW + 600, iat: NOW, email: "A@Example.com", email_verified: true };
 
 test("ID token: issuer, audience, expiry and subject are checked", () => {
 	assert.deepEqual(parseGoogleIdToken(idToken(good), "cid", NOW), { sub: "1234567890" });
@@ -21,6 +21,9 @@ test("ID token: issuer, audience, expiry and subject are checked", () => {
 	assert.throws(() => parseGoogleIdToken(idToken({ ...good, iss: "https://evil.example" }), "cid", NOW), /issuer/);
 	assert.throws(() => parseGoogleIdToken(idToken({ ...good, aud: "other" }), "cid", NOW), /audience/);
 	assert.throws(() => parseGoogleIdToken(idToken({ ...good, exp: NOW - 120 }), "cid", NOW), /expired/);
+	assert.throws(() => parseGoogleIdToken(idToken({ ...good, nbf: NOW + 120 }), "cid", NOW), /not yet valid/);
+	assert.throws(() => parseGoogleIdToken(idToken({ ...good, iat: undefined }), "cid", NOW), /issued in the future/);
+	assert.throws(() => parseGoogleIdToken(idToken({ ...good, sub: "x".repeat(256) }), "cid", NOW), /subject/);
 	assert.throws(() => parseGoogleIdToken(idToken({ ...good, sub: "" }), "cid", NOW), /subject/);
 	assert.throws(() => parseGoogleIdToken("not-a-jwt", "cid", NOW), /Malformed/);
 	assert.throws(() => parseGoogleIdToken("a.%%%.c", "cid", NOW), /Malformed/);

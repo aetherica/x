@@ -51,8 +51,9 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(tool.description)
                     self.assertIs(tool.annotations.open_world_hint, False)
                     self.assertIs(tool.annotations.read_only_hint, tool.name in READ_ONLY)
-                    if tool.name not in READ_ONLY:
-                        self.assertIs(tool.annotations.destructive_hint, tool.name in DESTRUCTIVE)
+                    self.assertIs(tool.annotations.destructive_hint, tool.name in DESTRUCTIVE)
+                    # Only pure read operations are safe to repeat without an idempotency key.
+                    self.assertIs(tool.annotations.idempotent_hint, tool.name in READ_ONLY)
             profile = next(t for t in tools if t.name == "rigorx_profile")
             self.assertEqual(profile.meta, {"openai/profile": True})
 
