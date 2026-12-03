@@ -181,4 +181,18 @@ test("summary shows which trust store verifies the database, and a Supabase host
 test("statement_timeout is a startup option, not a query racing the first one on a new client", () => {
 	const s = parse({ DATABASE_URL: `postgres://u:${PASSWORD}@db.example.com:5432/x` });
 	assert.equal((s.pool as { options?: string }).options, "-c statement_timeout=15000");
+	assert.equal(s.summary.timeout, "server");
+});
+
+test("pooled PgBouncer hosts omit the unsupported statement_timeout startup option", () => {
+	for (const host of [
+		"ep-cool-darkness-123456-pooler.us-east-2.aws.neon.tech",
+		"aws-0-ap-southeast-1.pooler.supabase.com",
+	]) {
+		const s = parse({ DATABASE_URL: `postgres://u:${PASSWORD}@${host}:5432/postgres?sslmode=require` });
+		assert.equal((s.pool as { options?: string }).options, undefined);
+		assert.equal((s.pool as { query_timeout?: number }).query_timeout, 20_000);
+		assert.equal(s.summary.timeout, "client");
+		assert.ok(s.warnings.some((w) => /pooled PgBouncer connection/.test(w)));
+	}
 });

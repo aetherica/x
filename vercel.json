@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/*.ts": {
+      "includeFiles": "deploy/cloudflare-ts/{public,migrations/accounts}/**",
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    {
+      "src": "/((?!api/|_vercel/).*)",
+      "dest": "/api/index",
+      "transforms": [
+        {
+          "type": "request.path",
+          "op": "set",
+          "args": "/$1"
+        }
+      ]
+    }
+  ]
+}
