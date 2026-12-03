@@ -2,7 +2,7 @@ name: Staging Migration Gate
 on:
   pull_request:
     branches: [main]
-    paths: ["deploy/node/**"]
+    paths: [".github/workflows/staging-migration.yml", "deploy/node/**"]
   workflow_dispatch:
     inputs:
       apply_staging:

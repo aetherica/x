@@ -186,6 +186,42 @@ jobs:
           docker stop -t 15 aeth
           test "$(docker inspect aeth --format '{{.State.ExitCode}}')" = 0
           docker logs aeth 2>&1 | grep '"phase":"complete"'
+      - name: "Portable Node runtime: Browser MCP enabled container (fail-closed egress gate, resource metadata, 401, clean stop)"
+        run: |
+          set -euo pipefail
+          BASE=http://localhost:8791
+          # Without the provider egress attestation the container must refuse to start (EX_CONFIG = 78).
+          set +e
+          docker run --rm -e PORT=8791 -e PUBLIC_ORIGIN=$BASE -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret -e AETHERICA_BROWSER_MCP_ENABLED=true aetherica-node:ci
+          code=$?
+          set -e
+          test "$code" = 78
+          # With the attestation but no operator proxy, startup must also refuse (78).
+          set +e
+          docker run --rm -e PORT=8791 -e PUBLIC_ORIGIN=$BASE -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret \
+            -e AETHERICA_BROWSER_MCP_ENABLED=true -e AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only \
+            -e AETHERICA_BROWSER_PROVIDER_ORDER=hyperbrowser aetherica-node:ci
+          code=$?
+          set -e
+          test "$code" = 78
+          docker run -d --name aeth-br -p 8791:8787 \
+            -e PUBLIC_ORIGIN=$BASE -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret \
+            -e AETHERICA_BROWSER_MCP_ENABLED=true -e AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only \
+            -e AETHERICA_BROWSER_PROVIDER_ORDER=hyperbrowser -e AETHERICA_BROWSER_REPLICAS=1 \
+            -e HYPERBROWSER_PROXY_SERVER=https://egress.invalid:8443 -e HYPERBROWSER_API_KEY=ci-not-a-key \
+            aetherica-node:ci
+          for i in $(seq 60); do curl -fsS "$BASE/health" >/dev/null && break; sleep 0.5; done
+          curl -fsS "$BASE/health"
+          test "$(docker exec aeth-br id -un)" = node
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/mcp" -H 'content-type: application/json' -d '{}')" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/browser-mcp" -H 'content-type: application/json' -H 'mcp-protocol-version: 2025-11-25' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')" = 401
+          curl -fsS "$BASE/.well-known/oauth-protected-resource/browser-mcp" > /tmp/browser-meta.json
+          grep -o '"resource":"http://localhost:8791/browser-mcp"' /tmp/browser-meta.json
+          curl -fsS "$BASE/.well-known/oauth-authorization-server" | grep -o 'browser:access'
+          docker stop -t 15 aeth-br
+          test "$(docker inspect aeth-br --format '{{.State.ExitCode}}')" = 0
+          docker logs aeth-br 2>&1 | grep '"phase":"complete"'
+
       - name: "Portable Node runtime: container with PostgreSQL storage (explicit migration, fail-closed start, health, 401, clean stop)"
         run: |
           DB=postgres://postgres:ci-local-only@127.0.0.1:5432/postgres

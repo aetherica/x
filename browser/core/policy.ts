@@ -11,12 +11,15 @@ export function isBlockedHost(hostname:string,allowLocalhost=false):boolean{
  if(h.includes(":")){if(h==="::"||h==="::1"||h.startsWith("fe80:")||h.startsWith("fc")||h.startsWith("fd")||h.startsWith("ff")||h.startsWith("2001:db8:"))return true;const mapped=h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);if(mapped){const hi=parseInt(mapped[1]!,16),lo=parseInt(mapped[2]!,16);return isPrivateIPv4([(hi>>8)&255,hi&255,(lo>>8)&255,lo&255].join("."));}}
  if(!h.includes(".")&&!allowLocalhost)return true;return false;
 }
-export function validateUrl(raw:string,options:{hosted?:boolean;allowLocalhost?:boolean}={}):{ok:true;url:URL}|{ok:false;reason:string}{
+export function validateUrl(raw:string,options:{hosted?:boolean;allowLocalhost?:boolean;allowOnion?:boolean}={}):{ok:true;url:URL}|{ok:false;reason:string}{
  let u:URL;try{u=new URL(raw)}catch{return{ok:false,reason:"Malformed URL"}}
  if(u.protocol!=="http:"&&u.protocol!=="https:")return{ok:false,reason:"Only HTTP(S) URLs are permitted"};
  if(u.username||u.password)return{ok:false,reason:"URLs containing credentials are forbidden"};
  if(u.port&&!["80","443","8080","8443"].includes(u.port))return{ok:false,reason:"Port is not permitted"};
- if(isBlockedHost(u.hostname,options.hosted?false:(options.allowLocalhost??false)))return{ok:false,reason:"Private, local, reserved and metadata destinations are blocked"};
+ const onionHost=/\.onion$/i.test(u.hostname);
+ const onionV3=/^[a-z2-7]{56}\.onion$/i.test(u.hostname);
+ if(onionHost&&(!options.allowOnion||!onionV3))return{ok:false,reason:"Only v3 onion destinations with an explicitly configured Tor route are permitted"};
+ if(!onionHost&&isBlockedHost(u.hostname,options.hosted?false:(options.allowLocalhost??false)))return{ok:false,reason:"Private, local, reserved and metadata destinations are blocked"};
  u.hash="";return{ok:true,url:u};
 }
 const SECRET=/password|passwd|passcode|otp|one[-_ ]?time[-_ ]?code|verification[-_ ]?code|secret|api[-_ ]?key|access[-_ ]?token|auth[-_ ]?token|credential/i;

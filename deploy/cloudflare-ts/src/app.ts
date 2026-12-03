@@ -42,6 +42,8 @@ export interface Platform<Env extends AppEnv> {
 	callOwner(env: Env, key: string, ownerId: string, operation: string, payloadJson: string): Promise<string>;
 	version(env: Env): VersionInfo | undefined;
 	fetcher: typeof fetch;
+	/** Authenticated Browser MCP handler; present only in an explicitly enabled Node runtime. */
+	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }
@@ -147,7 +149,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 
 	return {
 		fetch(request: Request, env: Env, ctx: RequestContext): Promise<Response> {
-			return buildProvider<Env>(new URL(request.url).origin, serveMcp, { call: ownerCall, extra: extraRoutes }).fetch(request, env, ctx as ExecutionContext);
+			return buildProvider<Env>(new URL(request.url).origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp }).fetch(request, env, ctx as ExecutionContext);
 		},
 	};
 }

@@ -3,6 +3,10 @@ on:
   push:
     paths:
       - "browser/**"
+      - "deploy/node/browser-preflight.mjs"
+      - "deploy/node/docker-entrypoint.sh"
+      - "deploy/node/config.ts"
+      - "deploy/node/test/browser-config.test.ts"
       - ".github/workflows/browser-core.yml"
   pull_request:
     paths:
@@ -20,10 +24,13 @@ jobs:
         with:
           node-version: "22"
       - name: Install temporary type-check dependencies
-        run: npm install --no-save typescript@5.9.3 @types/node@22
+        run: npm install --no-save typescript@5.9.3 @types/node@22 playwright-core@1.56.1
       - name: Type-check browser implementation
         run: npx tsc -p browser/tsconfig.json
-      - name: Check Termux installer syntax
-        run: bash -n browser/install-termux.sh
-      - name: Test browser core and GeckoDriver adapter
-        run: node --no-warnings --experimental-strip-types --test browser/core/*.test.ts browser/geckodriver/*.test.ts browser/*.test.ts
+      - name: Check shell entrypoints
+        run: |
+          bash -n browser/install-termux.sh
+          sh -n deploy/node/docker-entrypoint.sh
+          node --check deploy/node/browser-preflight.mjs
+      - name: Test Browser Core, GeckoDriver, provider adapters, hosted MCP and Tor config gates
+        run: node --no-warnings --experimental-strip-types --test browser/core/*.test.ts browser/egress/*.test.ts browser/geckodriver/*.test.ts browser/providers/*.test.ts browser/routing/*.test.ts browser/sessions/*.test.ts browser/hosted/*.test.ts browser/*.test.ts deploy/node/test/browser-config.test.ts deploy/node/test/tor-fetch.test.ts

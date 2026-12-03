@@ -208,3 +208,84 @@ cannot open SOCKS connections and reports them `NOT_CONNECTED`. On this runtime:
 leak here) and reaches `.onion` hosts only; clearnet sources never go through Tor. A Tor2web
 gateway URL is checked as the onion itself. Only text and HTML bodies are downloaded over Tor, and
 as for every source check the host receives metadata and a SHA-256, never the page body.
+
+
+## Optional hosted Browser MCP resource
+
+The Node runtime can mount Browser MCP as a **second OAuth-protected resource** under the existing
+Aetherica authorization server. It reuses the existing identity, account registry, sign-in and
+consent flow, while keeping its resource URI, token audience and scope distinct:
+
+- RIGOR-X: `<PUBLIC_ORIGIN>/mcp` (legacy default resource).
+- Browser MCP: `<PUBLIC_ORIGIN>/browser-mcp`, requiring `browser:access`. Each tool additionally
+  needs `browser:read` (session, navigate, read, scrape, screenshot, fetch, close),
+  `browser:write` (click, type) or `browser:submit` (submit); a missing operation scope is a
+  JSON-RPC `-32003` error before any browser work starts.
+
+Set `AETHERICA_BROWSER_MCP_ENABLED=true` to opt in. It defaults to **false**, so existing
+deployments do not load the hosted Browser service, start a provider, create a session or expose
+the resource; `/browser-mcp` and its metadata stay unmounted. The authorization server keeps `/mcp`
+as the default and legacy-grant resource, preserving older clients that omit the RFC 8707
+`resource` parameter. Tokens are validated for the exact resource audience; a RIGOR-X token is not
+accepted by Browser MCP, and a Browser MCP token is not accepted by RIGOR-X.
+
+Provider credentials are read only from the dedicated provider environment variables listed in
+`.env.example` and are not copied into RIGOR-X application configuration or logs. Service startup
+does not call a provider or create a browser session; a provider session starts only after an
+authenticated MCP tool call requests one.
+
+Enable-time requirements (startup fails otherwise):
+
+| Variable | Required value / default |
+| --- | --- |
+| `AETHERICA_BROWSER_MCP_ENABLED` | `false` (default) or `true` |
+| `AETHERICA_BROWSER_REPLICAS` | must be `1`; `WEB_CONCURRENCY` must also be `1` |
+| `AETHERICA_BROWSER_PROVIDER_EGRESS` | must be `restricted-public-only` |
+| `AETHERICA_BROWSER_PROVIDER_ORDER` | `hyperbrowser`, or `geckodriver` alone for local Firefox |
+| `AETHERICA_BROWSER_EGRESS_MODE` | for `geckodriver`: `tor` or `managed-proxy` |
+| `HYPERBROWSER_PROXY_SERVER` | required for `hyperbrowser`; operator forward proxy URL (`https`, `http` or `socks5`) |
+| `HYPERBROWSER_PROXY_USERNAME` / `HYPERBROWSER_PROXY_PASSWORD` | optional pair; set both or neither |
+| `AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER` | `3` (1–10) |
+| `AETHERICA_BROWSER_SESSION_TTL_SECONDS` | `900` (60–86400) |
+| `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` | `45000` (1000–120000) |
+| `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` | `60000` (5000–3600000) |
+| `AETHERICA_BROWSER_ARTIFACT_RETENTION_MS` | `900000` (60000–86400000) |
+| `HYPERBROWSER_API_KEY` | optional provider credentials |
+
+Lifecycle: session rows carry an expiry and are reaped (provider stop + row delete); expiries and
+orphaned provider sessions are reconciled at startup and on an interval; each action has a time
+budget and a timed-out engine is closed; owner capacity is reserved atomically in SQLite; artifacts
+are swept after the retention window and removed immediately after embedding; shutdown is clean and
+idempotent. A session whose provider state cannot be established fails closed with `503`; it is
+never assumed healthy.
+
+**Egress, local Firefox (`AETHERICA_BROWSER_EGRESS_MODE=managed-proxy`):** the Node runtime starts
+an in-process forward proxy bound to `127.0.0.1` and configures Firefox to use it for every HTTP(S)
+request. The proxy resolves each name once, refuses every answer that is not globally routable IPv4,
+and connects to the verified address; it refuses loopback, RFC1918, link-local, cloud metadata,
+reserved ranges, mixed public/private answers and all IPv6. Firefox cannot bypass it: manual proxy
+for HTTP, HTTPS and FTP, empty bypass list, localhost hijacked into the proxy,
+`failover_direct=false`, and HTTP/3/QUIC, WebRTC, DNS prefetch, predictor and speculative
+connections disabled. Redirects and subresources re-enter the same proxy. Tor mode
+(`AETHERICA_BROWSER_EGRESS_MODE=tor`) is SOCKS5h-only with remote DNS and no direct fallback.
+
+**Egress, Hyperbrowser:** Hyperbrowser documents custom proxies (`proxyServer`,
+`proxyServerUsername`, `proxyServerPassword` on session creation) but no session-level network
+policy; `allowOut`, `denyOut` and `allowInternetAccess` are documented only for Sandboxes and IPv6
+targets are unsupported there. Every session therefore carries `useProxy` plus the required
+`HYPERBROWSER_PROXY_SERVER`. The proxy is the actual control and must:
+
+- resolve DNS itself and allow only globally routable IPv4 destinations;
+- deny all IPv6, RFC1918/ULA, loopback, link-local, cloud metadata and other reserved ranges;
+- refuse redirects to denied destinations and log refusals without credentials.
+
+A missing or malformed proxy setting stops startup, and a provider session can never be created
+without the proxy fields. Steel and Browserbase are refused because no equivalent control is
+proved.
+
+**Residual blocker:** the proxy's policy lives outside this repository, so code can only require
+and pass it through. Live provider egress conformance is unverified until a staging session proves
+public IPv4 success plus private, metadata and IPv6 denial through that proxy. The Browser session
+store is also single-process SQLite, so multi-replica hosting is refused rather than run unsafely.
+`AETHERICA_BROWSER_PROVIDER_EGRESS` remains an operator acknowledgement, not technical proof. No
+live provider session or deployment is implied by this feature-branch change.

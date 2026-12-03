@@ -99,6 +99,8 @@ export interface ConsentFacts {
 	clientDomain?: string;
 	redirectHost: string;
 	redirectIsLoopback: boolean;
+	/** Requested Aetherica resource scopes, supplied by the OAuth authorization server. */
+	scope?: string[];
 }
 
 /** Favicon and app icons: the circular Aetherica emblem, served as static assets (public/). */
@@ -183,9 +185,13 @@ export function consentPage(facts: ConsentFacts, handle: string, options: SignIn
 		? `Access goes to <strong>${escapeHtml(facts.redirectHost)}</strong>.`
 		: `This app named itself; ${BRAND} has not verified it. Access goes to <strong>${escapeHtml(facts.redirectHost)}</strong>.`;
 	const buttons = options.map((o) => `<button class="signin ${providerClass(o.id)}" name="provider" value="${escapeHtml(o.id)}">${optionLabel(o)}</button>`).join("");
+	const isBrowserAccess = facts.scope?.includes("browser:access") ?? false;
+	const access = isBrowserAccess
+		? `${name} is requesting remote browser access: it can start and control a browser, navigate websites, read page content, interact with page controls and retrieve bounded downloads. Submitting a form requires an explicit confirmation.`
+		: `${name} will be able to use your ${BRAND} work and memory.`;
 	return page(`Allow ${facts.clientName} to use ${BRAND}?`, `${MARK}
 <h1>Allow ${name} to use ${BRAND}?</h1>
-<p class="muted">${name} will be able to use your ${BRAND} work and memory. ${origin}</p>
+<p class="muted">${access} ${origin}</p>
 ${facts.redirectIsLoopback ? '<p class="warn"><strong>This sends access to an app on your computer.</strong> Continue only if you just started signing in from it.</p>' : ""}
 <form method="post"><input type="hidden" name="handle" value="${escapeHtml(handle)}"><input type="hidden" name="decision" value="approve">
 <div class="stack">${buttons}</div>

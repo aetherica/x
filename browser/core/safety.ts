@@ -1,6 +1,6 @@
 import{isSensitiveField,validateDownload,validateUrl}from"./policy.ts";import type{BrowserResult}from"./types.ts";
 export function refusal<T>(message:string,status:BrowserResult<T>["status"]="BLOCKED"):BrowserResult<T>{return{status,message}}
-export function guardUrl(raw:string,hosted=false,allowLocalhost=false):BrowserResult<{url:string}>{const r=validateUrl(raw,{hosted,allowLocalhost});return r.ok?{status:"OK",data:{url:r.url.toString()}}:refusal(r.reason)}
+export function guardUrl(raw:string,hosted=false,allowLocalhost=false,allowOnion=false):BrowserResult<{url:string}>{const r=validateUrl(raw,{hosted,allowLocalhost,allowOnion});return r.ok?{status:"OK",data:{url:r.url.toString()}}:refusal(r.reason)}
 export function guardClick(t:{tag?:string;type?:string;role?:string}):BrowserResult{const tag=(t.tag??"").toLowerCase(),type=(t.type??"").toLowerCase(),role=(t.role??"").toLowerCase();if((tag==="button"&&type==="submit")||(tag==="input"&&(type==="submit"||type==="image"))||role==="submit")return refusal("Submit controls cannot be clicked. Use browser_submit with confirm=true.");return{status:"OK"}}
 export function guardType(m:{type?:string;name?:string;id?:string;label?:string;autocomplete?:string}):BrowserResult{return isSensitiveField(m)?refusal("Credential, OTP, secret and password fields are never typed into."):{status:"OK"}}
 /** Enter (\n, \r or the WebDriver key U+E007) submits a form implicitly, bypassing browser_submit; other WebDriver key codes (U+E000-U+F8FF) are refused too. */

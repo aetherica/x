@@ -15,7 +15,7 @@ echo "[3/3] Install Firefox ESR and GeckoDriver in Debian"
 proot-distro login debian -- sh -lc '
 set -e
 apt-get update
-apt-get install -y firefox-esr curl ca-certificates
+apt-get install -y firefox-esr tor curl ca-certificates
 if ! command -v geckodriver >/dev/null 2>&1; then
  case "$(uname -m)" in aarch64|arm64) arch=linux-aarch64;; x86_64) arch=linux64;; *) echo "No official geckodriver build for $(uname -m)" >&2; exit 1;; esac
  tag=$(curl -fsSLI -o /dev/null -w "%{url_effective}" https://github.com/mozilla/geckodriver/releases/latest | sed "s#.*/tag/##")
@@ -35,9 +35,15 @@ Installation attempted. Check package availability before assuming success.
 Start GeckoDriver inside Debian:
   proot-distro login debian -- geckodriver --host 127.0.0.1 --port 4444
 
+Start Tor in one Debian session (keep it running):
+  proot-distro login debian -- tor --SocksPort 127.0.0.1:9050
+
+Start GeckoDriver in another Debian session:
+  proot-distro login debian -- geckodriver --host 127.0.0.1 --port 4444
+
 Then in Termux, run the MCP server from the repository:
-  AETHERICA_GECKODRIVER_URL=http://127.0.0.1:4444 node --experimental-strip-types browser/server.ts
+  TOR_SOCKS_URL=socks5h://127.0.0.1:9050 AETHERICA_GECKODRIVER_URL=http://127.0.0.1:4444 node --experimental-strip-types browser/server.ts
 
 Firefox ESR headless in proot on Android ARM may not work on every device/ROM.
-No CAPTCHA, login or paywall bypass is supported. The browser adapter currently has no Tor egress.
+No CAPTCHA, login or paywall bypass is supported. When TOR_SOCKS_URL is set, Firefox SOCKS5h remote DNS is enabled and .onion v3 hosts are permitted; without it, onion URLs remain blocked.
 MSG

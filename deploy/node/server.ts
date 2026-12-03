@@ -128,10 +128,39 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 	const opened = await openStorage(config, deps.hooks);
 	const kv: KvStore = deps.kv ?? opened.kv;
 	const { owners, pool, accounts } = opened;
+
+	let browserService: { registry: unknown; close(): void } | null = null;
+	let browserTransport: { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> } | null = null;
+	if (config.browserMcp.enabled) {
+		const serviceModulePath = "../../browser/hosted/service.ts";
+		const transportModulePath = "../../browser/hosted/http-mcp.ts";
+		const serviceModule = await import(serviceModulePath) as {
+			createHostedBrowserService(options: { dataDir: string; env: Record<string, string | undefined>; replicas: number }): Promise<{ registry: unknown; close(): void }>;
+		};
+		const transportModule = await import(transportModulePath) as {
+			BrowserMcpHttpTransport: new (options: { registry: any; resourceUri: string; verifyToken: (token: string, audience: string) => Promise<null> }) => { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> };
+		};
+		browserService = await serviceModule.createHostedBrowserService({
+			dataDir: join(config.dataDir, "browser"),
+			env: { ...config.browserMcp.env },
+			replicas: config.browserMcp.replicas,
+		});
+		browserTransport = new transportModule.BrowserMcpHttpTransport({
+			registry: browserService.registry,
+			resourceUri: `${config.origin}/browser-mcp`,
+			// Public requests are authenticated by OAuthResourceServer before this internal handoff.
+			verifyToken: async () => null,
+		});
+	}
+	const browserMcpHandler = browserTransport
+		? (request: Request, _env: NodeEnv, owner: string, scopes: readonly string[]) => browserTransport!.fetchAuthenticated(request, owner, scopes)
+		: undefined;
+
 	const platform: Platform<NodeEnv> = {
 		callOwner: async (_env, key, ownerId, operation, payloadJson) => owners.call(key, ownerId, operation, payloadJson),
 		version: () => config.version,
 		fetcher: deps.fetcher ?? createGuardedFetch(),
+		...(browserMcpHandler ? { browserMcp: browserMcpHandler } : {}),
 		...(deps.overlayFetcher ?? config.torSocksUrl ? { overlayFetcher: deps.overlayFetcher ?? createTorFetch(config.torSocksUrl!) } : {}),
 	};
 	const app = createApp<NodeEnv>(platform);
@@ -214,6 +243,7 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 		server.closeAllConnections();
 		await closed;
 		clearInterval(purge);
+		browserService?.close();
 		owners.close();
 		accounts.close?.();
 		kv.close();

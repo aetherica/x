@@ -27,8 +27,22 @@ RUN --mount=type=secret,id=npm_ca,required=false \
     npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM ${NODE_IMAGE}
-# Tor for the dark-web layer (DL04): started by docker-entrypoint.sh only when TOR_ENABLED=1.
-RUN apt-get update && apt-get install -y --no-install-recommends tor && rm -rf /var/lib/apt/lists/*
+ARG GECKODRIVER_VERSION=v0.37.1
+# Tor + headless Firefox ESR + pinned GeckoDriver. Firefox is started only when the
+# authenticated Browser MCP is explicitly enabled with the geckodriver provider.
+RUN apt-get update && apt-get install -y --no-install-recommends tor firefox-esr curl ca-certificates \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+       amd64) asset="linux64"; digest="e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e" ;; \
+       arm64) asset="linux-aarch64"; digest="8fd90b951422fbad5b56539fb344dff66eb3f986d615d8d6fde9f1f62dad610c" ;; \
+       *) echo "Unsupported GeckoDriver architecture: $arch" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/mozilla/geckodriver/releases/download/${GECKODRIVER_VERSION}/geckodriver-${GECKODRIVER_VERSION}-${asset}.tar.gz" -o /tmp/geckodriver.tar.gz \
+    && echo "${digest}  /tmp/geckodriver.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/geckodriver.tar.gz -C /usr/local/bin geckodriver \
+    && chmod 0755 /usr/local/bin/geckodriver \
+    && rm -f /tmp/geckodriver.tar.gz \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     DATA_DIR=/data \
     HOST=0.0.0.0 \
@@ -41,6 +55,11 @@ COPY deploy/cloudflare-ts/src deploy/cloudflare-ts/src
 COPY deploy/cloudflare-ts/public deploy/cloudflare-ts/public
 COPY deploy/cloudflare-ts/migrations/accounts deploy/cloudflare-ts/migrations/accounts
 COPY deploy/node/package.json deploy/node/*.ts deploy/node/*.mjs deploy/node/docker-entrypoint.sh deploy/node/
+COPY browser browser
+# Playwright Core is required only by the opt-in hosted Browser MCP runtime; pin the installed version.
+WORKDIR /app/browser
+RUN npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+WORKDIR /app
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 8787

@@ -6,6 +6,33 @@ import { join, resolve } from "node:path";
 import { policyFromEnv } from "../cloudflare-ts/src/resilience.ts";
 import { DatabaseConfigError, parseDatabaseSettings, type DatabaseSettings } from "./pg-config.ts";
 
+export interface BrowserMcpEnvironment {
+	TOR_SOCKS_URL?: string;
+	AETHERICA_GECKODRIVER_URL?: string;
+	AETHERICA_BROWSER_EGRESS_MODE?: string;
+	STEEL_API_KEY?: string;
+	STEEL_PROJECT_ID?: string;
+	HYPERBROWSER_API_KEY?: string;
+	BROWSERBASE_API_KEY?: string;
+	BROWSERBASE_PROJECT_ID?: string;
+	HYPERBROWSER_PROXY_SERVER?: string;
+	HYPERBROWSER_PROXY_USERNAME?: string;
+	HYPERBROWSER_PROXY_PASSWORD?: string;
+	AETHERICA_BROWSER_PROVIDER_ORDER?: string;
+	AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER?: string;
+	AETHERICA_BROWSER_SESSION_TTL_SECONDS?: string;
+	AETHERICA_BROWSER_ACTION_TIMEOUT_MS?: string;
+	AETHERICA_BROWSER_RECONCILE_INTERVAL_MS?: string;
+	AETHERICA_BROWSER_ARTIFACT_RETENTION_MS?: string;
+	AETHERICA_BROWSER_PROVIDER_EGRESS?: string;
+}
+export interface BrowserMcpSettings {
+	enabled: boolean;
+	/** The browser session store is single-process SQLite; only 1 is accepted. */
+	replicas: number;
+	env: BrowserMcpEnvironment;
+}
+
 export interface NodeConfig {
 	/** The public origin clients use (scheme://host[:port]); every request URL and OAuth URL is built on it. */
 	origin: string;
@@ -23,6 +50,8 @@ export interface NodeConfig {
 	storage: StorageSettings;
 	/** DL04 dark-web layer: Tor SOCKS5h egress (socks5h://127.0.0.1:9050), or null when not configured. */
 	torSocksUrl: string | null;
+	/** Hosted Browser MCP is opt-in and disabled on existing deployments. */
+	browserMcp: BrowserMcpSettings;
 	warnings: string[];
 }
 
@@ -101,7 +130,73 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	const torSocksUrl = env.TOR_SOCKS_URL?.trim() || null;
 	if (torSocksUrl && !/^socks5h?:\/\/[^/]+$/i.test(torSocksUrl.replace(/\/$/, ""))) throw new ConfigError("TOR_SOCKS_URL must be socks5h://host:port");
 	if (!torSocksUrl) warnings.push("TOR_SOCKS_URL is not set: onion sources (dark-web layer DL04) are reported NOT_CONNECTED");
-	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, warnings };
+
+	const browserFlag = (env.AETHERICA_BROWSER_MCP_ENABLED ?? "false").trim().toLowerCase();
+	if (!["true", "false", "1", "0"].includes(browserFlag)) throw new ConfigError("AETHERICA_BROWSER_MCP_ENABLED must be true, false, 1 or 0");
+	const enabled = browserFlag === "true" || browserFlag === "1";
+	// SQLite is a single-process store: refuse a deployment shape that would run more than one writer.
+	// Parsed only when enabled: disabled deployments must not fail on unrelated leftover variables.
+	const replicas = enabled ? int(env, "AETHERICA_BROWSER_REPLICAS", 1, 1, 64) : 1;
+	if (enabled && replicas !== 1) throw new ConfigError("AETHERICA_BROWSER_REPLICAS must be 1: the hosted Browser MCP session store is single-process SQLite and refuses multiple replicas");
+	if (enabled && int(env, "WEB_CONCURRENCY", 1, 1, 1024) !== 1) throw new ConfigError("WEB_CONCURRENCY must be 1 when AETHERICA_BROWSER_MCP_ENABLED is true: the hosted Browser MCP session store is single-process SQLite");
+	const browserEgress = (env.AETHERICA_BROWSER_PROVIDER_EGRESS ?? "").trim();
+	const browserOrder = (env.AETHERICA_BROWSER_PROVIDER_ORDER ?? "hyperbrowser").split(",").map((value) => value.trim()).filter(Boolean);
+	const localFirefox = browserOrder.includes("geckodriver");
+	const egressMode = (env.AETHERICA_BROWSER_EGRESS_MODE ?? "").trim();
+	if (enabled && localFirefox) {
+		if (browserOrder.length !== 1) throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be geckodriver alone; external browser providers are forbidden as Tor fallbacks");
+		const mode = egressMode || (torSocksUrl ? "tor" : "");
+		if (mode !== "tor" && mode !== "managed-proxy") {
+			throw new ConfigError("AETHERICA_BROWSER_EGRESS_MODE must be tor or managed-proxy for the Firefox/GeckoDriver Browser MCP provider");
+		}
+		if (mode === "tor") {
+			if (env.TOR_ENABLED !== "1" || !torSocksUrl || !torSocksUrl.toLowerCase().startsWith("socks5h://")) {
+				throw new ConfigError("TOR_ENABLED=1 and TOR_SOCKS_URL=socks5h://127.0.0.1:9050 are required for the Firefox/Tor Browser MCP provider");
+			}
+			const socks = new URL(torSocksUrl);
+			if (!["127.0.0.1", "localhost", "[::1]"].includes(socks.hostname)) throw new ConfigError("Firefox Tor SOCKS5h endpoint must be loopback-local to the browser runtime");
+		}
+		const geckoEndpoint = env.AETHERICA_GECKODRIVER_URL || "http://127.0.0.1:4444";
+		let gecko: URL;
+		try { gecko = new URL(geckoEndpoint); } catch { throw new ConfigError("AETHERICA_GECKODRIVER_URL must be a loopback HTTP URL"); }
+		if (gecko.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(gecko.hostname)) throw new ConfigError("AETHERICA_GECKODRIVER_URL must bind to loopback HTTP only");
+	} else if (enabled) {
+		if (browserEgress !== "restricted-public-only") {
+			throw new ConfigError("AETHERICA_BROWSER_PROVIDER_EGRESS=restricted-public-only is required: provider egress must restrict connections to public internet addresses");
+		}
+		if (browserOrder.length !== 1 || browserOrder[0] !== "hyperbrowser") {
+			throw new ConfigError("AETHERICA_BROWSER_PROVIDER_ORDER must be hyperbrowser when using hosted providers; only the Hyperbrowser custom-proxy path is supported");
+		}
+	}
+	const proxyServer = (env.HYPERBROWSER_PROXY_SERVER ?? "").trim();
+	if (enabled && !localFirefox && !proxyServer) {
+		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when the Hyperbrowser provider is enabled");
+	}
+	const browserMcp: BrowserMcpSettings = {
+		enabled,
+		replicas,
+		env: {
+			...(torSocksUrl ? { TOR_SOCKS_URL: torSocksUrl } : {}),
+			...(env.AETHERICA_GECKODRIVER_URL ? { AETHERICA_GECKODRIVER_URL: env.AETHERICA_GECKODRIVER_URL } : {}),
+			...(localFirefox && egressMode ? { AETHERICA_BROWSER_EGRESS_MODE: egressMode } : {}),
+			...(env.STEEL_API_KEY ? { STEEL_API_KEY: env.STEEL_API_KEY } : {}),
+			...(env.STEEL_PROJECT_ID ? { STEEL_PROJECT_ID: env.STEEL_PROJECT_ID } : {}),
+			...(env.HYPERBROWSER_API_KEY ? { HYPERBROWSER_API_KEY: env.HYPERBROWSER_API_KEY } : {}),
+			...(env.BROWSERBASE_API_KEY ? { BROWSERBASE_API_KEY: env.BROWSERBASE_API_KEY } : {}),
+			...(env.BROWSERBASE_PROJECT_ID ? { BROWSERBASE_PROJECT_ID: env.BROWSERBASE_PROJECT_ID } : {}),
+			...(env.AETHERICA_BROWSER_PROVIDER_ORDER ? { AETHERICA_BROWSER_PROVIDER_ORDER: env.AETHERICA_BROWSER_PROVIDER_ORDER } : {}),
+			...(proxyServer ? { HYPERBROWSER_PROXY_SERVER: proxyServer } : {}),
+			...(env.HYPERBROWSER_PROXY_USERNAME ? { HYPERBROWSER_PROXY_USERNAME: env.HYPERBROWSER_PROXY_USERNAME } : {}),
+			...(env.HYPERBROWSER_PROXY_PASSWORD ? { HYPERBROWSER_PROXY_PASSWORD: env.HYPERBROWSER_PROXY_PASSWORD } : {}),
+			...(env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER ? { AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER: env.AETHERICA_BROWSER_MAX_SESSIONS_PER_OWNER } : {}),
+			...(env.AETHERICA_BROWSER_SESSION_TTL_SECONDS ? { AETHERICA_BROWSER_SESSION_TTL_SECONDS: env.AETHERICA_BROWSER_SESSION_TTL_SECONDS } : {}),
+			...(env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS ? { AETHERICA_BROWSER_ACTION_TIMEOUT_MS: env.AETHERICA_BROWSER_ACTION_TIMEOUT_MS } : {}),
+			...(env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS ? { AETHERICA_BROWSER_RECONCILE_INTERVAL_MS: env.AETHERICA_BROWSER_RECONCILE_INTERVAL_MS } : {}),
+			...(env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS ? { AETHERICA_BROWSER_ARTIFACT_RETENTION_MS: env.AETHERICA_BROWSER_ARTIFACT_RETENTION_MS } : {}),
+			...(browserEgress ? { AETHERICA_BROWSER_PROVIDER_EGRESS: browserEgress } : {}),
+		},
+	};
+	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, warnings };
 }
 
 function storageSettings(env: NodeJS.ProcessEnv, production: boolean, warnings: string[]): StorageSettings {

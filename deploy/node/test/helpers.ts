@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 // The library lives in the Worker package (deploy/cloudflare-ts); the same file auth.ts loads.
-import { getOAuthApi } from "../../cloudflare-ts/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js";
+import { OAuthAuthorizationServer } from "../../cloudflare-ts/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js";
 import { ownerFromGoogle, userIdFromGoogle } from "../../cloudflare-ts/src/google.ts";
 import { loadConfig, type NodeConfig } from "../config.ts";
 import { startServer, type RunningServer } from "../server.ts";
@@ -38,7 +38,7 @@ export async function startTestServer(extra: Record<string, string> = {}, deps: 
 const b64url = (b: Buffer) => b.toString("base64url");
 
 /** Issues a real access token for owner `google:<sub>` and returns it. */
-export async function issueToken(running: RunningServer & { config: NodeConfig }, sub: string, opts: { verifier?: string; replayStatus?: (status: number) => void } = {}): Promise<string> {
+export async function issueToken(running: RunningServer & { config: NodeConfig }, sub: string, opts: { verifier?: string; replayStatus?: (status: number) => void; resource?: string; scope?: string[] } = {}): Promise<string> {
 	const base = running.url;
 	const redirect = "http://127.0.0.1:9/callback";
 	const reg = await fetch(`${base}/register`, {
@@ -49,12 +49,20 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 	const { client_id } = (await reg.json()) as { client_id: string };
 	const verifier = b64url(randomBytes(32));
 	const challenge = b64url(createHash("sha256").update(verifier).digest());
-	const q = new URLSearchParams({ response_type: "code", client_id, redirect_uri: redirect, state: "st", code_challenge: challenge, code_challenge_method: "S256", resource: `${base}/mcp` });
-	const helpers = getOAuthApi({
-		apiRoute: "/mcp", apiHandler: { fetch: () => new Response() }, defaultHandler: { fetch: () => new Response() },
-		authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
-		resourceMetadata: { resource: `${base}/mcp` },
-	} as never, { OAUTH_KV: running.kv } as never);
+	const resource = opts.resource ?? `${base}/mcp`;
+	const q = new URLSearchParams({ response_type: "code", client_id, redirect_uri: redirect, state: "st", code_challenge: challenge, code_challenge_method: "S256", resource });
+	if (opts.scope?.length) q.set("scope", opts.scope.join(" "));
+	const authorizationServer = new OAuthAuthorizationServer({
+		issuer: base,
+		resources: [`${base}/mcp`, `${base}/browser-mcp`],
+		defaultResource: `${base}/mcp`,
+		legacyGrantResource: `${base}/mcp`,
+		authorizeEndpoint: "/authorize",
+		tokenEndpoint: "/token",
+		clientRegistrationEndpoint: "/register",
+		scopesSupported: ["browser:access", "browser:read", "browser:write", "browser:submit", "offline_access"],
+	});
+	const helpers = authorizationServer.getOAuthApi({ OAUTH_KV: running.kv } as never);
 	const authRequest = await helpers.parseAuthRequest(new Request(`${base}/authorize?${q}`));
 	// Exactly what auth.ts does once Google has verified the user (same functions, same props).
 	const owner = ownerFromGoogle(sub);
@@ -63,7 +71,7 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 	if (!code) throw new Error("no authorization code");
 	const tok = await fetch(`${base}/token`, {
 		method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: opts.verifier ?? verifier, resource: `${base}/mcp` }),
+		body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: opts.verifier ?? verifier, resource }),
 	});
 	const body = (await tok.json()) as { access_token?: string; error?: string };
 	if (!body.access_token) throw Object.assign(new Error(`token exchange failed: ${tok.status} ${JSON.stringify(body)}`), { status: tok.status, code });
@@ -71,7 +79,7 @@ export async function issueToken(running: RunningServer & { config: NodeConfig }
 		// The same authorization code a second time (code replay).
 		const again = await fetch(`${base}/token`, {
 			method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: verifier, resource: `${base}/mcp` }),
+			body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id, code_verifier: verifier, resource }),
 		});
 		opts.replayStatus(again.status);
 	}

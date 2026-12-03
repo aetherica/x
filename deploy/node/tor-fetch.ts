@@ -104,13 +104,13 @@ export async function socksConnect(proxy: { host: string; port: number }, host: 
 	}
 }
 
-/** A fetch that reaches .onion services through Tor (SOCKS5h). */
-export function createTorFetch(socksUrl: string): typeof fetch {
+/** A fetch through Tor SOCKS5h. Callers must validate the destination before invoking it. */
+function createSocksFetchInternal(socksUrl: string, onionOnly: boolean): typeof fetch {
 	const proxy = parseSocksUrl(socksUrl);
 	const tor = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
 		const url = new URL(input instanceof Request ? input.url : String(input));
 		if (url.protocol !== "http:" && url.protocol !== "https:") throw new TypeError(`unsupported protocol ${url.protocol}`);
-		if (!/\.onion$/i.test(url.hostname)) throw new TypeError("the Tor fetch reaches .onion hosts only");
+		if (onionOnly && !/\.onion$/i.test(url.hostname)) throw new TypeError("the Tor fetch reaches .onion hosts only");
 		if ((init.redirect ?? "follow") !== "manual") throw new TypeError('Tor fetch only supports redirect: "manual" (each hop is checked by the engine)');
 		const method = init.method ?? "GET";
 		if (method !== "GET" && method !== "HEAD") throw new TypeError("Tor fetch supports GET and HEAD only");
@@ -137,3 +137,9 @@ export function createTorFetch(socksUrl: string): typeof fetch {
 	};
 	return tor as typeof fetch;
 }
+
+/** Fetch only v3/validated onion destinations through Tor; used by DL04. */
+export function createTorFetch(socksUrl: string): typeof fetch { return createSocksFetchInternal(socksUrl, true); }
+
+/** Fetch a caller-validated HTTP(S) destination through Tor, including clearnet via exit relays. */
+export function createSocksFetch(socksUrl: string): typeof fetch { return createSocksFetchInternal(socksUrl, false); }

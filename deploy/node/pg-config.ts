@@ -6,6 +6,8 @@
 //   - TLS is mandatory with certificate and hostname verification. DATABASE_CA_CERT supplies the
 //     provider's CA (PEM text) when it is not a public CA (Supabase uses its own CA). Plain
 //     connections are allowed only to localhost outside production (local development and CI).
+//     The disposable PostgreSQL container in staging-migration.yml is loopback-only and sets
+//     DATABASE_SSL=disable explicitly; this must never be copied into production configuration.
 //   - The connection string is parsed into fields here and never logged; errors name variables only.
 import type { PoolConfig } from "pg";
 import { readFileSync } from "node:fs";

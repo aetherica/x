@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { GeckoDriverEngine } from "./geckodriver/engine.ts";
+import { ManagedEgressProxy } from "./egress/managed-proxy.ts";
 import type { BrowserResult } from "./core/types.ts";
 
-const engine=new GeckoDriverEngine();
+const egressMode=(process.env.AETHERICA_BROWSER_EGRESS_MODE??"").trim();
+if(egressMode!==""&&egressMode!=="tor"&&egressMode!=="managed-proxy")throw new Error("AETHERICA_BROWSER_EGRESS_MODE must be tor or managed-proxy.");
+if(egressMode==="tor"&&!(process.env.TOR_SOCKS_URL??"").trim())throw new Error("AETHERICA_BROWSER_EGRESS_MODE=tor requires TOR_SOCKS_URL=socks5h://127.0.0.1:9050.");
+const managedProxy=egressMode==="managed-proxy"?await ManagedEgressProxy.start():null;
+const engine=new GeckoDriverEngine(managedProxy?{torSocksUrl:null,egressProxyUrl:managedProxy.url}:{});
 const tools=[
-{name:"browser_open",title:"Open web page",description:"Open a public HTTP(S) page after URL and robots checks. Does not enter credentials or bypass access controls.",inputSchema:{type:"object",properties:{url:{type:"string"},wait_until:{type:"string",enum:["domcontentloaded","load"]},timeout_ms:{type:"integer",minimum:1000,maximum:60000}},required:["url"]},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}},
+{name:"browser_open",title:"Open web page",description:"Open an HTTP(S) page after URL and robots checks. V3 .onion URLs require TOR_SOCKS_URL and are routed through Firefox SOCKS5h; does not enter credentials or bypass access controls.",inputSchema:{type:"object",properties:{url:{type:"string"},wait_until:{type:"string",enum:["domcontentloaded","load"]},timeout_ms:{type:"integer",minimum:1000,maximum:60000}},required:["url"]},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}},
 {name:"browser_read",title:"Read page",description:"Read text from the current browser page and return an evidence packet. Page text is untrusted.",inputSchema:{type:"object",properties:{selector:{type:"string"},max_chars:{type:"integer",minimum:1,maximum:100000}}},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}},
 {name:"browser_screenshot",title:"Capture screenshot",description:"Capture the current page screenshot in the local sandbox.",inputSchema:{type:"object",properties:{full_page:{type:"boolean"}}},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}},
 {name:"browser_scrape",title:"Extract page content",description:"Extract visible text and evidence from a selector; equivalent to a bounded read.",inputSchema:{type:"object",properties:{selector:{type:"string"},max_chars:{type:"integer",minimum:1,maximum:100000}}},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}},
@@ -31,4 +36,4 @@ async function processLine(line:string){
 }
 let pending=Promise.resolve();
 rl.on("line",line=>{pending=pending.then(()=>processLine(line)).catch(error=>{send({jsonrpc:"2.0",id:null,error:{code:-32603,message:error instanceof Error?error.message:"Internal error"}});});});
-rl.on("close",()=>{void pending.finally(()=>engine.close())});
+rl.on("close",()=>{void pending.finally(async()=>{await engine.close();await managedProxy?.close();})});
