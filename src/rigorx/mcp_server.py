@@ -73,9 +73,27 @@ def build_server(
         instructions=SERVER_INSTRUCTIONS,
         version=__version__,
     )
-    read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-    additive = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
-    destructive = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
+    # Every MCP annotation is emitted explicitly. Read-only operations are
+    # naturally idempotent; mutations allocate IDs, append ledger entries,
+    # advance/re-enter state, or perform terminal destructive operations.
+    read_only = ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+    additive = ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+    destructive = ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
 
     def owner() -> str:
         value = owner_resolver() if owner_resolver is not None else None

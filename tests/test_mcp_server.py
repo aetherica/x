@@ -23,6 +23,8 @@ EXPECTED_TOOLS = [
     "rigorx_profile",
 ]
 READ_ONLY = {"rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_profile"}
+# These calls only inspect state; all mutations are deliberately non-idempotent.
+IDEMPOTENT = READ_ONLY
 DESTRUCTIVE = {"rigorx_cancel_run", "rigorx_delete_run"}
 
 
@@ -49,10 +51,12 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(tool=tool.name):
                     self.assertTrue(tool.title)
                     self.assertTrue(tool.description)
-                    self.assertIs(tool.annotations.open_world_hint, False)
+                    # All four protocol hints must be present as real booleans
+                    # in the SDK's tools/list representation, not left to defaults.
                     self.assertIs(tool.annotations.read_only_hint, tool.name in READ_ONLY)
-                    if tool.name not in READ_ONLY:
-                        self.assertIs(tool.annotations.destructive_hint, tool.name in DESTRUCTIVE)
+                    self.assertIs(tool.annotations.destructive_hint, tool.name in DESTRUCTIVE)
+                    self.assertIs(tool.annotations.idempotent_hint, tool.name in IDEMPOTENT)
+                    self.assertIs(tool.annotations.open_world_hint, False)
             profile = next(t for t in tools if t.name == "rigorx_profile")
             self.assertEqual(profile.meta, {"openai/profile": True})
 
