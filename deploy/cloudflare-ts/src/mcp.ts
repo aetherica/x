@@ -171,8 +171,13 @@ export const TOOLS: ToolSpec[] = [
 ];
 
 function annotations(hint: Hint, openWorld = false): JsonObject {
-	if (hint === "read") return { readOnlyHint: true, openWorldHint: openWorld };
-	return { readOnlyHint: false, destructiveHint: hint === "destructive", openWorldHint: openWorld };
+	const readOnly = hint === "read";
+	return {
+		readOnlyHint: readOnly,
+		destructiveHint: hint === "destructive",
+		idempotentHint: readOnly,
+		openWorldHint: openWorld,
+	};
 }
 
 const IDEMPOTENCY_PROPERTY: JsonObject = { anyOf: [{ type: "string" }, { type: "null" }], default: null,

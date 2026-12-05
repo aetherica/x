@@ -44,9 +44,15 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 	const destructive = new Set(["rigorx_cancel_run"]);
 	for (const t of tools) {
 		assert.ok(t.title && t.description, t.name);
+		// All four MCP hints must be present as explicit booleans on every tool.
+		assert.equal(typeof t.annotations.readOnlyHint, "boolean", t.name);
+		assert.equal(typeof t.annotations.destructiveHint, "boolean", t.name);
+		assert.equal(typeof t.annotations.idempotentHint, "boolean", t.name);
+		assert.equal(typeof t.annotations.openWorldHint, "boolean", t.name);
 		assert.equal(t.annotations.openWorldHint, t.name === "rigorx_check_source" || t.name === "rigorx_verify_claim", t.name); // only the source checks fetch from the internet
 		assert.equal(t.annotations.readOnlyHint, readOnly.has(t.name));
-		if (!readOnly.has(t.name)) assert.equal(t.annotations.destructiveHint, destructive.has(t.name));
+		assert.equal(t.annotations.destructiveHint, destructive.has(t.name));
+		assert.equal(t.annotations.idempotentHint, readOnly.has(t.name));
 		assert.equal(t.inputSchema.type, "object");
 	}
 	assert.deepEqual(tools.find((t) => t.name === "rigorx_profile")._meta, { "openai/profile": true });
