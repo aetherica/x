@@ -17,7 +17,9 @@ jobs:
         run: |
           set -euo pipefail
           for base in "$PROD" "$STAGING"; do
-            for path in /health /version /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource; do
+            # RFC 9728 resource metadata is scoped to the protected resource path.
+            # This server exposes metadata for /mcp at /.well-known/oauth-protected-resource/mcp.
+            for path in /health /version /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp; do
               code="$(curl -sS --max-time 30 -o /tmp/response -w '%{http_code}' "$base$path")"
               echo "$base$path => $code"; test "$code" -ge 200 && test "$code" -lt 400
             done
@@ -28,7 +30,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh issue create --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue." || true
+        run: gh issue create --repo "${{ github.repository }}" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue." || true
   quota:
     runs-on: ubuntu-latest
     steps:
