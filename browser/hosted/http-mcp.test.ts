@@ -37,7 +37,9 @@ test("initialize and tools/list implement stateless MCP JSON-RPC",async()=>{
   assert.equal(initialized.result.protocolVersion,"2025-11-25");
   assert.equal(initialized.result.serverInfo.name,"Aetherica Browser");
   const list=await transport.fetch(request("POST",{jsonrpc:"2.0",id:2,method:"tools/list"}));
-  assert.equal((await list.json() as any).result.tools[0].name,"aetherica_browser_read");
+  const listed=(await list.json() as any).result.tools[0];
+  assert.equal(listed.name,"aetherica_browser_read");
+  assert.deepEqual(listed.securitySchemes,[{type:"oauth2",scopes:["browser:access","browser:read"]}]);
 });
 
 test("tools/call uses the verified token subject, never a client-supplied owner",async()=>{
@@ -105,6 +107,10 @@ test("the authenticated handoff carries token scopes and refuses missing operati
   assert.deepEqual(scoped.at(-1),["browser:access","browser:read"]);
   const denied=await scopedTransport.fetchAuthenticated(new Request(resource,{method:"POST",headers,body:body("tools/call",{name:"needs-write",arguments:{}})}),"verified-owner",["browser:access","browser:read"]);
   const payload=await denied.json() as any;
-  assert.equal(payload.error.code,-32003);
-  assert.match(payload.error.message,/browser:write/);
+  assert.equal(payload.result.isError,true);
+  assert.match(payload.result.content[0].text,/browser:write/);
+  const challenge=payload.result._meta["mcp/www_authenticate"][0];
+  assert.match(challenge,/error="insufficient_scope"/);
+  assert.match(challenge,/scope="browser:access browser:write"/);
+  assert.match(challenge,/oauth-protected-resource\/browser-mcp/);
 });
