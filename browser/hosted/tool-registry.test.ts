@@ -12,6 +12,13 @@ test("hosted registry advertises the complete browser action surface with safety
   ]) assert.ok(names.includes(name),name);
   assert.equal(BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_submit")?.annotations.destructiveHint,true);
   assert.equal(BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_close_session")?.annotations.destructiveHint,true);
+  for(const tool of BROWSER_TOOLS){
+    assert.deepEqual(tool.securitySchemes,[{type:"oauth2",scopes:[
+      "browser:access",
+      ["aetherica_browser_write","aetherica_browser_click"].includes(tool.name)?"browser:write":
+      tool.name==="aetherica_browser_submit"?"browser:submit":"browser:read"
+    ]}],tool.name);
+  }
 });
 
 test("registry refuses calls without authenticated owner context",async()=>{
