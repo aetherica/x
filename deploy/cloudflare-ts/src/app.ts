@@ -148,8 +148,15 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 	const ownerCall = (env: AuthEnv, owner: string, operation: string, args: Record<string, unknown>) => backend(env as Env, crypto.randomUUID()).run(owner, operation, args as JsonObject);
 
 	return {
-		fetch(request: Request, env: Env, ctx: RequestContext): Promise<Response> {
-			return buildProvider<Env>(new URL(request.url).origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp }).fetch(request, env, ctx as ExecutionContext);
+		async fetch(request: Request, env: Env, ctx: RequestContext): Promise<Response> {
+			const url = new URL(request.url);
+			const response = await buildProvider<Env>(url.origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp }).fetch(request, env, ctx as ExecutionContext);
+			// OAuth protocol telemetry: record method, path and status only; never log query strings,
+			// authorization codes, state, tokens, client secrets or request bodies.
+			if (/^\\/(?:authorize|token|register|oauth\\/|\\.well-known\\/oauth-)/.test(url.pathname)) {
+				console.log(JSON.stringify({ evt: "rigorx_oauth_http", method: request.method, path: url.pathname, status: response.status }));
+			}
+			return response;
 		},
 	};
 }
