@@ -153,7 +153,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			const response = await buildProvider<Env>(url.origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp }).fetch(request, env, ctx as ExecutionContext);
 			// OAuth protocol telemetry: record method, path and status only; never log query strings,
 			// authorization codes, state, tokens, client secrets or request bodies.
-			if (/^\\/(?:authorize|token|register|oauth\\/|\\.well-known\\/oauth-)/.test(url.pathname)) {
+			if (url.pathname === "/authorize" || url.pathname === "/token" || url.pathname === "/register" || url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/oauth-")) {
 				console.log(JSON.stringify({ evt: "rigorx_oauth_http", method: request.method, path: url.pathname, status: response.status }));
 			}
 			return response;
