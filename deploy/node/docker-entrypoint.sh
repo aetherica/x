@@ -96,7 +96,7 @@ if [ "${AETHERICA_BROWSER_MCP_ENABLED:-0}" = "1" ] || [ "${AETHERICA_BROWSER_MCP
       fi
       sleep 1
     done
-    echo "Firefox WebDriver ready on loopback 127.0.0.1:4444; Firefox sessions require Tor SOCKS5h."
+    echo "Firefox WebDriver ready on loopback 127.0.0.1:4444; browser egress mode: ${EGRESS_MODE} (direct fallback disabled)."
     if [ "${AETHERICA_BROWSER_PREFLIGHT:-0}" = "1" ] && [ "$EGRESS_MODE" = "tor" ]; then node /app/deploy/node/browser-preflight.mjs; fi
   fi
 fi
