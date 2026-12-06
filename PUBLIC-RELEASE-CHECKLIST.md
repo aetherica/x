@@ -1,7 +1,7 @@
 # RIGOR-X — Public Release Readiness Checklist
 
-**Current target:** `0.4.0`  
-**Current package state:** `0.4.0.dev0`  
+**Current target:** `0.4.1`  
+**Current package state:** `0.4.1`  
 **Repository visibility:** Public (observed 2026-11-25)  
 **Release status:** NOT READY / NOT PUBLISHED
 
@@ -41,8 +41,8 @@ This checklist separates public source review from a stable release. The reposit
 - Git history was rewritten on 2026-11-25 to remove superseded proprietary licensing documents; no pre-rewrite branch remains. The read-only ref `refs/pull/5/head` (closed Dependabot PR) still holds pre-rewrite objects and can only be purged by GitHub Support.
 - Dependabot version updates are enabled (GitHub Actions, pip) and open their own PR branches from current `main`.
 - Apache-2.0 licensing documents are present on `main`; full-history rights/provenance and third-party license audit remain required.
-- Package version is development `0.4.0.dev0`; no stable tag.
-- Exact-head CI remains unverified; no CI status records were returned by the connected repository checks.
+- Package version is development `0.4.1`; no stable tag.
+- Exact-head CI is verified for recent `main` and pull-request runs (RIGOR-X Pipeline, Browser Core, CodeQL); re-check the exact release SHA before publishing a stable tag.
 - Branch protection and repository settings require owner/admin action.
 - Full-history secret scan: regex-based scan completed and recorded 2026-11-25 (no secrets found); a dedicated scanner run and Actions log/artifact audit remain.
 

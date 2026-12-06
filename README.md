@@ -1,6 +1,6 @@
 # Aetherica × RIGOR-X
 
-**Repository:** `aetherica/x` (renamed from `aetherica/rigor.x` on 2026-11-27) · **Canonical branch:** `main` · **Engineering package:** `0.4.0.dev0` (development pre-release; not stable)
+**Repository:** `aetherica/x` (renamed from `aetherica/rigor.x` on 2026-11-27) · **Canonical branch:** `main` · **Engineering package:** `0.4.1` (development pre-release; not stable)
 
 RIGOR-X is a deterministic control-plane and live model/tool orchestration framework. It provides pipeline state, typed contracts, registry validation, durable storage and a bounded tool-call runtime. It is **not** a hosted model, provider service, or automatically connected ChatGPT plugin runtime.
 
@@ -21,7 +21,7 @@ Aetherica may offer optional paid managed hosting, API capacity, compute, enterp
 
 ## Public review status
 
-This repository is published for **source review of a development baseline**, not as a stable `0.4.0` release or a production-readiness claim. Review scope, known limitations, feedback channels, and security-reporting instructions are documented in [PUBLIC-REVIEW.md](PUBLIC-REVIEW.md). The package remains `0.4.0.dev0`.
+This repository is published for **source review of a development baseline**, not as a stable release or a production-readiness claim. Review scope, known limitations, feedback channels, and security-reporting instructions are documented in [PUBLIC-REVIEW.md](PUBLIC-REVIEW.md). The package is `0.4.1`, still a development pre-release.
 
 A public GitHub repository is subject to GitHub's [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service). The repository's Apache-2.0 license is a separate copyright license for the covered Work. Public visibility is not a promise that source copies or forks can be recalled later. Do not publish secrets, personal data, third-party materials without sufficient rights, or confidential information.
 

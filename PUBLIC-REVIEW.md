@@ -1,7 +1,7 @@
 # RIGOR-X Public Source Review
 
 **Review target:** canonical `main` branch  
-**Package state:** `0.4.0.dev0` (development pre-release)  
+**Package state:** `0.4.1` (development pre-release)  
 **Stable release:** not published  
 **Purpose:** independent technical review of the current source baseline
 
@@ -20,7 +20,7 @@ Complete the dedicated scanner run, the Actions log/artifact audit and the right
 
 ## What this publication is
 
-This repository is made available for independent review of architecture, implementation, tests, documentation, security posture, and engineering maturity. It is not a declaration that RIGOR-X is stable, production-ready, certified, or complete. The current package is `0.4.0.dev0`; stable release gates remain in [PUBLIC-RELEASE-CHECKLIST.md](PUBLIC-RELEASE-CHECKLIST.md).
+This repository is made available for independent review of architecture, implementation, tests, documentation, security posture, and engineering maturity. It is not a declaration that RIGOR-X is stable, production-ready, certified, or complete. The current package is `0.4.1`; stable release gates remain in [PUBLIC-RELEASE-CHECKLIST.md](PUBLIC-RELEASE-CHECKLIST.md).
 
 ## Suggested review areas
 
