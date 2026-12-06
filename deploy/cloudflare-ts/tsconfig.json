@@ -12,5 +12,5 @@
 		"skipLibCheck": true,
 		"types": ["@cloudflare/workers-types", "node"]
 	},
-	"include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "../node/**/*.ts"]
+	"include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "../node/**/*.ts", "../vercel/**/*.ts", "../../api/**/*.ts"]
 }
