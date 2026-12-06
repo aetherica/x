@@ -118,6 +118,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertIn("environment: production", workflow)
         self.assertIn("scripts/deploy.mjs", workflow)
         self.assertIn('test "$GITHUB_REF" = "refs/heads/main"', workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', workflow)
 
     def test_deploy_script_refuses_non_main_dirty_or_mismatched_checkouts(self):
         deploy = _text("deploy/cloudflare-ts/scripts/deploy.mjs")

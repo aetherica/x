@@ -32,6 +32,7 @@ This project is in pre-release development. Entries summarize notable changes; t
 - Account registry: serialize identity linking/unlinking and enforce conditional writes so concurrent requests cannot create duplicate provider links or remove the last sign-in method.
 - Scheduled monitoring: probe production only; waking free staging and running the quota/database guard now require explicit manual opt-in.
 - Browser MCP consent again names remote browser access when `browser:access` is requested, and the production smoke workflow again runs on `main` pushes while keeping staging and quota checks manual.
+- Production release now fails closed unless the core Worker and front-door checkouts both equal the dispatch `main` SHA; the front-door step no longer tags a possibly newer checkout.
 - `abcnews.go.com` was never classified as mainstream media (its registrable site is go.com).
 - Think tanks and NGOs were classified as "alternative media"; they are now surface web unless declared.
 - Release maturity and capability claims distinguish implemented, tested, verified, partial, planned and host-integration-dependent functionality.
