@@ -111,3 +111,19 @@ test("docs page: setup with the serving host's connector URL, tools, data and su
 });
 
 
+test("Browser MCP consent clearly describes remote browser access instead of RIGOR-X work and memory", () => {
+	const html = consentPage({
+		clientName: "Claude",
+		clientDomain: "claude.ai",
+		redirectHost: "claude.ai",
+		redirectIsLoopback: false,
+		scope: ["browser:access"],
+	}, "browser-consent");
+	assert.match(html, /remote browser access/);
+	assert.match(html, /navigate websites/);
+	assert.match(html, /read page content/);
+	assert.match(html, /Submitting a form requires an explicit confirmation/);
+	assert.match(html, /Access goes to <strong>claude.ai<\/strong>/);
+	assert.doesNotMatch(html, /use your Aetherica work and memory/);
+});
+

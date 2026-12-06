@@ -54,7 +54,6 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		assert.equal(t.annotations.destructiveHint, destructive.has(t.name));
 		// Only pure read operations are safe to repeat without an idempotency key.
 		assert.equal(t.annotations.idempotentHint, readOnly.has(t.name));
-		assert.equal(t.annotations.idempotentHint, readOnly.has(t.name));
 		assert.equal(t.inputSchema.type, "object");
 	}
 	assert.deepEqual(tools.find((t) => t.name === "rigorx_profile")._meta, { "openai/profile": true });
