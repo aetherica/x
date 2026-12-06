@@ -16,7 +16,7 @@ import { EngineError, IDEMPOTENT_OPERATIONS } from "./engine.ts";
 import { MCP_APP_MIME, VERIFY_CARD_HTML, VERIFY_CARD_URI } from "./ui-verify.ts";
 import type { Json, JsonObject } from "./pipeline.ts";
 
-export const SERVER_VERSION = "0.4.0.dev0";
+export const SERVER_VERSION = "0.4.1";
 /** Handshake-era versions (initialize). */
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 /** Stateless-era versions (per-request _meta envelope). */
