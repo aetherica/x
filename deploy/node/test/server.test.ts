@@ -212,9 +212,10 @@ test("Browser MCP is a separate OAuth resource with a dedicated scope and no cro
 			body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } }),
 		});
 		const denied = await call(browserToken, "aetherica_browser_read", { session_id: "00000000-0000-4000-8000-000000000000" });
-		const deniedBody = await denied.json() as { error?: { code?: number; message?: string } };
-		assert.equal(deniedBody.error?.code, -32003);
-		assert.match(deniedBody.error?.message ?? "", /browser:read/);
+		const deniedBody = await denied.json() as { result?: { isError?: boolean; content?: { text?: string }[]; _meta?: { "mcp/www_authenticate"?: string[] } } };
+		assert.equal(deniedBody.result?.isError, true);
+		assert.match(deniedBody.result?.content?.[0]?.text ?? "", /Additional authorization required: browser:read/);
+		assert.match(deniedBody.result?._meta?.["mcp/www_authenticate"]?.[0] ?? "", /scope="browser:access browser:read"/);
 
 		// With browser:read the call reaches owner-scoped session resolution; an unknown handle is a safe tool error.
 		const readToken = await issueToken(browser, "browser-reader", { resource: `${base}/browser-mcp`, scope: ["browser:access", "browser:read"] });
