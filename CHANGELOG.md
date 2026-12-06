@@ -22,6 +22,9 @@ This project is in pre-release development. Entries summarize notable changes; t
 - Independence groups: on multi-author platforms (X, GitHub, YouTube, LinkedIn, Medium …) the origin is the account, not the whole platform, so two different people are no longer counted as one source.
 
 ### Fixed
+- OIDC sign-in: Google/OpenAI ID tokens are verified with RS256 against fixed provider JWKS endpoints before claims are trusted; provider fetches use redirect rejection, bounded JWKS reads and timeouts.
+- Account registry: serialize identity linking/unlinking and enforce conditional writes so concurrent requests cannot create duplicate provider links or remove the last sign-in method.
+- Scheduled monitoring: probe production only; waking free staging and running the quota/database guard now require explicit manual opt-in.
 - `abcnews.go.com` was never classified as mainstream media (its registrable site is go.com).
 - Think tanks and NGOs were classified as "alternative media"; they are now surface web unless declared.
 - Release maturity and capability claims distinguish implemented, tested, verified, partial, planned and host-integration-dependent functionality.
