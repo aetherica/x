@@ -14,6 +14,20 @@
           }
         }
       }
+    },
+    "browser": {
+      "type": "streamable-http",
+      "url": "https://x-8xah.onrender.com/browser-mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": {
+              "mode": "cimd"
+            }
+          }
+        }
+      }
     }
   }
 }
