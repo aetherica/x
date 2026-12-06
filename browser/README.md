@@ -2,9 +2,9 @@
 
 Aetherica Browser is designed as a standalone capability that can be connected to multiple AI hosts through MCP. It is **separate from the RIGOR-X control-plane MCP**.
 
-## End-user target (not yet deployed)
+## End-user target (hosted service deployed; client connection pending)
 
-The target is one authenticated remote Browser MCP service for ChatGPT, Claude, Gemini (where available), and other compatible MCP clients. General users should not need Termux, Node, Firefox, GeckoDriver, or a local server.
+The authenticated hosted Browser MCP is deployed at `https://x-8xah.onrender.com/browser-mcp`. Its OAuth resource is `https://x-8xah.onrender.com/.well-known/oauth-protected-resource/browser-mcp`; the authorization server metadata is `https://x-8xah.onrender.com/.well-known/oauth-authorization-server`. Connect it as a separate MCP resource because it has a dedicated OAuth audience and browser operation scopes. The existing RIGOR-X `/mcp` endpoint remains separate and unchanged. ChatGPT client/connector acceptance and real-browser tool smoke tests remain release gates. General users should not need Termux, Node, Firefox, GeckoDriver, or a local server.
 
 Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25-CROSS-AI-BROWSER-MCP.md).
 
@@ -24,9 +24,9 @@ Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25
 
 ## Hosted runtime status
 
-The Node runtime mounts the authenticated Browser MCP transport at `/browser-mcp` when `AETHERICA_BROWSER_MCP_ENABLED=true`. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica with persistent storage.
+The production Node runtime currently mounts the authenticated Browser MCP transport at `/browser-mcp`. Production activation uses Firefox ESR + GeckoDriver, the built-in managed egress proxy, one runtime replica, and one concurrent session per owner. The production health endpoint and Browser OAuth protected-resource metadata both return HTTP 200. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica. On an ephemeral host, a restart invalidates active local Firefox sessions; browser sessions are transient and are not intended to survive a process restart.
 
-The remote transport and provider composition are implemented, but end-to-end OAuth client acceptance and a real Firefox page-navigation smoke test remain release gates. The Firefox/GeckoDriver provider is selected explicitly with `AETHERICA_BROWSER_PROVIDER_ORDER=geckodriver`. It runs in one of two modes:
+The remote transport and provider composition are deployed, but end-to-end OAuth client acceptance and a real Firefox page-navigation, screenshot, and interaction smoke test remain release gates. The Firefox/GeckoDriver provider is selected explicitly with `AETHERICA_BROWSER_PROVIDER_ORDER=geckodriver`. It runs in one of two modes:
 
 - `AETHERICA_BROWSER_EGRESS_MODE=tor`: same-container Tor SOCKS5h, remote DNS, no direct fallback.
 - `AETHERICA_BROWSER_EGRESS_MODE=managed-proxy`: the Node runtime starts an in-process loopback forward proxy and Firefox is configured to use it for every HTTP(S) request. The proxy resolves each destination itself, refuses every answer that is not globally routable IPv4, and connects only to the verified address. Public IPv4 is allowed; loopback, RFC1918, link-local, cloud metadata, reserved ranges and all IPv6 are refused at connection time. This covers top-level navigation, redirects followed by Firefox and browser-originated subresources.
