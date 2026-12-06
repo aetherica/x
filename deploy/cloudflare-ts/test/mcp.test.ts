@@ -52,6 +52,8 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		assert.equal(t.annotations.openWorldHint, t.name === "rigorx_check_source" || t.name === "rigorx_verify_claim", t.name); // only the source checks fetch from the internet
 		assert.equal(t.annotations.readOnlyHint, readOnly.has(t.name));
 		assert.equal(t.annotations.destructiveHint, destructive.has(t.name));
+		// Only pure read operations are safe to repeat without an idempotency key.
+		assert.equal(t.annotations.idempotentHint, readOnly.has(t.name));
 		assert.equal(t.annotations.idempotentHint, readOnly.has(t.name));
 		assert.equal(t.inputSchema.type, "object");
 	}
