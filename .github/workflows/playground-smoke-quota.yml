@@ -5,6 +5,17 @@ on:
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
+    inputs:
+      include_staging:
+        description: "Wake and probe the free Render staging service (opt-in; it sleeps when idle)"
+        type: boolean
+        required: false
+        default: false
+      check_quota:
+        description: "Run the Cloudflare and staging database guard (may wake the free Supabase project)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   issues: write
@@ -18,9 +29,9 @@ jobs:
           STAGING: https://x-8xah.onrender.com
         run: |
           set -euo pipefail
-          for base in "$PROD" "$STAGING"; do
-            # RFC 9728 resource metadata is scoped to the protected resource path.
-            # This server exposes metadata for /mcp at /.well-known/oauth-protected-resource/mcp.
+          targets=("$PROD")
+          if [ "${{ inputs.include_staging }}" = "true" ]; then targets+=("$STAGING"); fi
+          for base in "${targets[@]}"; do
             for path in /health /version /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp; do
               code="$(curl -sS --max-time 30 -o /tmp/response -w '%{http_code}' "$base$path")"
               echo "$base$path => $code"; test "$code" -ge 200 && test "$code" -lt 400
@@ -32,8 +43,16 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh issue create --repo "${{ github.repository }}" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue." || true
+        run: |
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title Scheduled smoke failure" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "Existing open smoke failure issue: #$existing"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Scheduled smoke failure ${{ github.run_id }}" --body "Check workflow run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Do not put secrets in issue."
+          fi
+  # Scheduled runs must not wake the free Supabase/Render services; run this check only on explicit manual dispatch.
   quota:
+    if: github.event_name == 'workflow_dispatch' && inputs.check_quota == true
     runs-on: ubuntu-latest
     steps:
       - name: Validate Cloudflare, staging DB, and backup recipient without revealing values
@@ -51,7 +70,9 @@ jobs:
           echo "Cloudflare token validation: PASS (active; value redacted)"
           if [ -n "$STAGING_DATABASE_URL" ]; then
             if [ -n "$STAGING_DATABASE_CA_CERT" ]; then printf '%s' "$STAGING_DATABASE_CA_CERT" > /tmp/staging-ca.pem; export PGSSLROOTCERT=/tmp/staging-ca.pem; fi
-            psql "$STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc 'SELECT 1' >/dev/null
+            if ! psql "$STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc 'SELECT 1' >/dev/null 2>&1; then
+              echo "Staging PostgreSQL authentication/read-only query: FAIL (details suppressed; verify staging credentials and network policy)"; exit 1
+            fi
             echo "Staging PostgreSQL authentication and read-only query: PASS"
           else
             echo "Staging database credential: MISSING"; exit 1
