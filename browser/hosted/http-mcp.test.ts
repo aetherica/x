@@ -7,7 +7,7 @@ const resource="https://browser.example.com/browser-mcp";
 const now=Math.floor(Date.now()/1000);
 const calls:Array<{owner:string;name:string;args:Record<string,unknown>}>= [];
 const registry={
-  list:()=>[{name:"aetherica_browser_read",inputSchema:{type:"object",properties:{}}}],
+  list:()=>[{name:"aetherica_browser_read",inputSchema:{type:"object",properties:{}},securitySchemes:[{type:"oauth2",scopes:["browser:access","browser:read"]}]}],
   call:async(ctx:{ownerId:string;scopes?:readonly string[]},name:string,args:Record<string,unknown>)=>{calls.push({owner:ctx.ownerId,name,args});return {status:"OK",data:{text:"hello"},scopes:ctx.scopes};}
 };
 const transport=new BrowserMcpHttpTransport({
