@@ -136,7 +136,7 @@ export class BrowserMcpHttpTransport {
       return json({jsonrpc:"2.0",id:rpc.id??null,result});
     } catch(error) {
       if(error instanceof BrowserScopeError) {
-        const metadata=this.resourceUri.replace(/\\/browser-mcp$/,"/.well-known/oauth-protected-resource/browser-mcp");
+        const metadata=this.resourceUri.replace(/\/browser-mcp$/,"/.well-known/oauth-protected-resource/browser-mcp");
         const challenge=`Bearer resource_metadata="${metadata}", error="insufficient_scope", error_description="Additional authorization is required for this browser operation.", scope="browser:access ${error.scope}"`;
         return json({jsonrpc:"2.0",id:rpc.id??null,result:{
           content:[{type:"text",text:`Additional authorization required: ${error.scope}.`}],
