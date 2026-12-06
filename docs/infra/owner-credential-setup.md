@@ -24,8 +24,9 @@ Account ID: https://dash.cloudflare.com/ → select account → overview sidebar
 
 ## GitHub environments / approvals
 https://github.com/aetherica/x/settings/environments
-Create `production` with required reviewer = owner account.
-Create `staging-migrations` with required reviewer = owner and restrict deployment branch to main.
+`production` exists and is used by the manual production release. As observed on 2026-12-06 it has
+no protection rules; adding a required reviewer is an owner-only hardening step.
+`staging-migrations` exists for the staging migration gate; restrict it to `main`.
 
 ## Staging database
 Render service environment: https://dashboard.render.com/web/srv-dc4lshbl550s739r9580/env
@@ -53,7 +54,7 @@ WP3 (six-hourly smoke): https://github.com/aetherica/x/actions/workflows/playgro
 WP4 (nightly encrypted backup): https://github.com/aetherica/x/actions/workflows/encrypted-backup.yml
 
 ## Gate status caveats
-- WP1 is prepared, but token and Environment reviewer configuration are owner actions; do not launch production release without explicit approval.
+- WP1 is manual and provenance-guarded. Secret presence is verified by running the workflow, never by reading a value. A required reviewer on `production` is an owner-only hardening step; the current release authorization is recorded in issue #9.
 - WP2 disposable migration CI is included. Live staging migration is manual and gated; Render auto-deploy currently is not held by this workflow.
 - WP3 smoke probes are implemented. Cloudflare GraphQL quota analytics is not yet wired; it is explicitly not claiming usage figures.
 - WP4 encrypts before artifact upload, but needs credentials and public age recipient. Restore validation is still required.

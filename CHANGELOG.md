@@ -10,6 +10,7 @@ This project is in pre-release development. Entries summarize notable changes; t
 ## Unreleased
 
 ### Added
+- Zero-cost architecture enforcement (`tests/test_zero_cost_policy.py`) and a canonical service-ownership/secret-name inventory (`docs/infra/service-ownership.md`); refreshed the free-tier ledger and production-environment notes.
 - `rigorx_verify_claim` (2026-11-29): checks one claim against its source for anyone, no run needed. RIGOR-X fetches the page itself (same guarded path as `rigorx_check_source`) and answers VERIFIED only when the page text contains the quoted passage word for word; otherwise NOT_VERIFIED with the reason (unreachable, refused, passage not on the page with how close it came, not a text page, or text near the passage addressing an AI). VERIFIED is stated as "the source contains this passage", not as proof of the claim. In MCP Apps hosts (Claude, ChatGPT, VS Code ...) the result is an interactive card (`ui://aetherica/verify-claim`): verdict, the claim beside the passage in context, source, and buttons to open the page with the passage highlighted (URL text fragment), ask the assistant to show it in its own browser, or check again. One fetch of the daily source-check budget, reserved before fetching; nothing stored.
 - Aetherica account: sign-in with Google, GitHub or ChatGPT into one account (registry in Cloudflare D1 storing only provider subjects and timestamps), sign-in methods managed on `/account`, provider choice on the consent, account and approval pages.
 - Deterministic 11-stage pipeline controller, typed artifacts, verification gates, bounded re-entry and durable SQLite event/snapshot storage.
@@ -30,6 +31,7 @@ This project is in pre-release development. Entries summarize notable changes; t
 - OIDC sign-in: Google/OpenAI ID tokens are verified with RS256 against fixed provider JWKS endpoints before claims are trusted; provider fetches use redirect rejection, bounded JWKS reads and timeouts.
 - Account registry: serialize identity linking/unlinking and enforce conditional writes so concurrent requests cannot create duplicate provider links or remove the last sign-in method.
 - Scheduled monitoring: probe production only; waking free staging and running the quota/database guard now require explicit manual opt-in.
+- Browser MCP consent again names remote browser access when `browser:access` is requested, and the production smoke workflow again runs on `main` pushes while keeping staging and quota checks manual.
 - `abcnews.go.com` was never classified as mainstream media (its registrable site is go.com).
 - Think tanks and NGOs were classified as "alternative media"; they are now surface web unless declared.
 - Release maturity and capability claims distinguish implemented, tested, verified, partial, planned and host-integration-dependent functionality.

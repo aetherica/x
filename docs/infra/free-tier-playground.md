@@ -1,8 +1,15 @@
 # Aetherica Free-Tier Multi-Cloud Playground
-**Architecture status:** proposed / implementation handoff
+**Architecture status:** active baseline. The canonical current service map, secret-name inventory and zero-cost ceilings are in `docs/infra/service-ownership.md`.
 **Owner:** Aetherica
-**Date:** 2026-11-27
+**Date:** 2026-11-27 (historical snapshot; see the status note below)
 **Constraint:** zero paid subscriptions or usage-based charges. Never activate a paid resource or exceed a free-tier budget without owner approval.
+
+> **Status note (2026-12-06):** this page is retained as the original architecture handoff. The
+> current canonical ownership table, secret-name inventory, hard ceilings and deployment-drift
+> reconciliation live in `docs/infra/service-ownership.md` and `docs/infra/free-tier-ledger.md`.
+> Some baseline details below are historical and have changed: PR #15 is merged, the Cloudflare
+> release workflow is manual and environment-gated, and production is deployed only from an exact
+> `main` SHA with the provenance guard. Do not treat the old PR states as current.
 
 ## Mission
 Build a provider-diverse engineering playground for Claude Code. Claude is implementation engineer; architecture supervisor defines constraints, verifies provider state, reviews risky changes and maintains docs. Free plans only; verify current plan limits before provisioning.
