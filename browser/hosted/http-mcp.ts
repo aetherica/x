@@ -135,7 +135,15 @@ export class BrowserMcpHttpTransport {
       }
       return json({jsonrpc:"2.0",id:rpc.id??null,result});
     } catch(error) {
-      if(error instanceof BrowserScopeError) return rpcError(rpc.id??null,-32003,`Permission denied: ${error.tool} requires the ${error.scope} scope.`);
+      if(error instanceof BrowserScopeError) {
+        const metadata=this.resourceUri.replace(/\\/browser-mcp$/,"/.well-known/oauth-protected-resource/browser-mcp");
+        const challenge=`Bearer resource_metadata="${metadata}", error="insufficient_scope", error_description="Additional authorization is required for this browser operation.", scope="browser:access ${error.scope}"`;
+        return json({jsonrpc:"2.0",id:rpc.id??null,result:{
+          content:[{type:"text",text:`Additional authorization required: ${error.scope}.`}],
+          _meta:{"mcp/www_authenticate":[challenge]},
+          isError:true
+        }});
+      }
       if(rpc.method==="tools/call") {
         // Provider and timeout errors have deliberately sanitized messages. Do not echo arbitrary
         // Playwright, filesystem or transport exceptions: they can contain local paths or capability URLs.
