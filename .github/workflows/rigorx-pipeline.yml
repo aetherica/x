@@ -90,6 +90,9 @@ jobs:
 
   cloudflare-worker-ts:
     runs-on: ubuntu-latest
+    env:
+      # Shared by every step in this job, including mutation_test.py's internal npm test runs.
+      PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
     services:
       # Disposable PostgreSQL for the Node runtime's PostgreSQL storage tests (no credentials of any real system).
       postgres:
@@ -133,8 +136,6 @@ jobs:
         run: npm run typecheck
       - name: TypeScript unit and parity tests
         working-directory: deploy/cloudflare-ts
-        env:
-          PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
         run: npm test
       - name: Mutation test of security guards (each disabled guard must fail the suite)
         working-directory: deploy/cloudflare-ts
@@ -163,7 +164,6 @@ jobs:
       - name: "Portable Node runtime: KV TTL, owner isolation, OAuth with real tokens, MCP, SSRF guard, shutdown, PostgreSQL storage (CAS, deletion race, TLS, privileges, migrations)"
         env:
           RIGORX_NET_TESTS: "1"
-          PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
         run: node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-timeout=120000 deploy/node/test/*.test.ts
       - name: "Portable Node runtime: the Worker's auth probe, unchanged, against node:http"
         working-directory: deploy/cloudflare-ts
