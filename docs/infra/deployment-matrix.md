@@ -44,7 +44,12 @@ clients, grants or tokens between hosts.
 
 ## OAuth and owner-storage boundaries
 
-- Cloudflare owns the one canonical RIGOR-X `/mcp` issuer and its Durable Object owner snapshots.
+- Cloudflare owns the canonical RIGOR-X `/mcp` issuer at `https://x.aetherica.workers.dev` and its
+  Durable Object owner snapshots.
+- The core Worker still has its `workers.dev` hostname enabled, so
+  `https://rigorx-mcp.aetherica.workers.dev` also serves the Worker and advertises itself as a
+  second issuer/resource. It is legacy, not canonical. Disabling it breaks connectors that still
+  use that host, so it needs an owner decision rather than a silent removal.
 - Render owns a separate gated `/browser-mcp` issuer plus a compatibility `/mcp` issuer. Its owner
   snapshots use `PgOwnerStore` (PostgreSQL) or the local SQLite store; they are not the Cloudflare
   Durable Object snapshots.
@@ -97,30 +102,34 @@ SSO remains in front of the deployment until the ingress is tested and an owner 
 A READY Vercel build is not evidence that the proxy is live or that either upstream accepted a real
 OAuth client.
 
-## Live evidence at this audit
+## Live evidence
 
-Read-only checks on 2026-12-07 (UTC):
+Audit base was `7af2bccf14caa5c11e15781dd3e25a69fcd55447`; reconciliation commits are `fb279f9`
+(canonical contract, ingress identity, release guards), `8072c06` (release verification
+PostgreSQL), and `b038b77` (smoke tag assertion). Read-only checks on 2026-12-07 (UTC):
 
-- GitHub `main` audit base: `7af2bccf14caa5c11e15781dd3e25a69fcd55447` (`ci: remove brittle
-  PostgreSQL startup log grep`).
 - Render `https://x-8xah.onrender.com`: `/health` 200; `/version` reported server `0.4.1`,
-  engine protocol `2.0.0`, gate `2.1.0`, tag `7af2bccf14ca` (on `main`). OAuth metadata issuer is
+  engine protocol `2.0.0`, gate `2.1.0`, tag `b038b77d4fa2` (on `main`). OAuth metadata issuer is
   the Render origin; protected resources are `/mcp` and `/browser-mcp`. `/browser-mcp` returns `401`
   with `resource_metadata` pointing at the Render browser resource.
 - Cloudflare `https://x.aetherica.workers.dev`: `/health` 200; `/version` reported tag
-  `3e2d74087bdc` (behind `main`). OAuth metadata issuer is the Cloudflare origin and the only
-  protected resource is `/mcp`. Browser MCP metadata is absent, as required. The Worker cannot be
-  released on current `main` until the shared PostgreSQL Hyperdrive binding is configured: the
-  committed `HYPERDRIVE` id is still the placeholder and the `rigorx_cf_worker` role is not
-  activated.
-- Vercel project `x`: the latest audited deployment predates the current ingress code. Its public
-  URL is SSO-protected, so automated probes cannot assert a live ingress identity without an owner
+  `3e2d74087bdc` (behind `main`), version id `f07a3b96-25c4-4785-bf01-cf13b781c0c2`. OAuth metadata
+  issuer is the Cloudflare origin and the only protected resource is `/mcp`. Browser MCP metadata is
+  absent, as required. The Worker cannot be released on current `main` until the shared PostgreSQL
+  Hyperdrive binding is configured: the committed `HYPERDRIVE` id is still the placeholder and the
+  `rigorx_cf_worker` role is not activated.
+- Legacy core host `https://rigorx-mcp.aetherica.workers.dev` is still reachable and advertises
+  issuer `https://rigorx-mcp.aetherica.workers.dev`. It is a second live issuer, not the canonical
+  identity. Disabling it is a breaking change for existing connectors and needs an owner decision.
+- Vercel project `x`: GitHub deployment `8343465660` reports success for `b038b77d4fa2`. Its public
+  URL (`https://x-bwuw38u1o-adrenalinaaurelia-7691.vercel.app`) returns `302 Protected by Vercel
+  Authentication`, so automated probes cannot assert a live ingress identity without an owner
   bypass or a custom domain. The Vercel commit is reported by the code from
   `VERCEL_GIT_COMMIT_SHA`; a READY build is not evidence of a working proxy.
 
-The verifier reports `Release identity synchronized: no` at this snapshot because the two observed
-tags differ (`3e2d74087bdc` vs `7af2bccf14ca`). Both health endpoints are green; that is precisely
-why health alone is not used as a synchronization claim.
+The verifier reports `Release identity synchronized: no` at this snapshot because the observed
+Cloudflare tag `3e2d74087bdc` differs from main `b038b77d4fa2`. Cloudflare and Render health
+endpoints are green; that is precisely why health alone is not used as a synchronization claim.
 
 ## Release and evidence commands
 
