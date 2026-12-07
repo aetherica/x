@@ -225,20 +225,35 @@ jobs:
           test "$(docker inspect aeth-br --format '{{.State.ExitCode}}')" = 0
           docker logs aeth-br 2>&1 | grep '"phase":"complete"'
 
+      - name: "Portable Node runtime: create isolated PostgreSQL databases for container smoke test"
+        working-directory: deploy/node
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from "pg";
+          const client = new pg.Client({ connectionString: process.env.PG_TEST_URL });
+          await client.connect();
+          try {
+            await client.query("CREATE DATABASE rigorx_failclosed");
+            await client.query("CREATE DATABASE rigorx_portable");
+          } finally {
+            await client.end();
+          }
+          NODE
       - name: "Portable Node runtime: container with PostgreSQL storage (explicit migration, fail-closed start, health, 401, clean stop)"
         timeout-minutes: 3
         run: |
           set -eu
-          DB=postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
-          RUN="docker run --rm --network host -e NODE_ENV=development -e DATABASE_SSL=disable -e DATABASE_URL=$DB"
-          # Before migrating, the server must refuse to start (exit 78).
+          DB=postgres://postgres:ci-local-only@127.0.0.1:5432/rigorx_portable
+          FAIL_DB=postgres://postgres:ci-local-only@127.0.0.1:5432/rigorx_failclosed
+          RUN="docker run --rm --network host -e NODE_ENV=development -e DATABASE_SSL=disable"
+          # A separate empty database must refuse to start before migration (exit 78).
           set +e
-          timeout 20s $RUN -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
+          timeout 20s $RUN -e DATABASE_URL=$FAIL_DB -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
           code=$?
           set -e
           test "$code" = 78
-          # A stalled DB connection or migration must fail quickly and leave actionable logs.
-          timeout 30s $RUN aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
+          # Migrate a second isolated database, then start the portable Node runtime.
+          timeout 30s $RUN -e DATABASE_URL=$DB aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
           docker run -d --name aeth-pg --network host -e NODE_ENV=development -e DATABASE_SSL=disable -e DATABASE_URL=$DB -e PORT=8792 -e PUBLIC_ORIGIN=http://127.0.0.1:8792 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
           ready=0
           for i in $(seq 60); do
