@@ -133,6 +133,8 @@ jobs:
         run: npm run typecheck
       - name: TypeScript unit and parity tests
         working-directory: deploy/cloudflare-ts
+        env:
+          PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
         run: npm test
       - name: Mutation test of security guards (each disabled guard must fail the suite)
         working-directory: deploy/cloudflare-ts
