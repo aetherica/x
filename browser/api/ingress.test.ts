@@ -194,28 +194,53 @@ test("streams the request body and the response body", async () => {
 });
 
 test("aggregates health and version tags without claiming runtime synchronization", async () => {
-        const { fetch, calls } = recorder((url) => {
-                const cloudflare = url.origin === CLOUDFLARE_ORIGIN;
-                const tag = cloudflare ? "cf-tag" : "render-tag";
-                if (url.pathname === "/health" || url.pathname === "/version") {
-                        return Response.json({ ok: true, worker_version_tag: tag });
-                }
-                return new Response("unexpected", { status: 500 });
-        });
-        await withIngress(fetch, async (base) => {
-                const health = await fetchClient(`${base}/health`);
-                assert.equal(health.status, 200);
-                const body = await health.json() as any;
-                assert.equal(body.role, "vercel-ingress");
-                assert.equal(body.synchronized_runtime, false);
-                assert.equal(body.upstreams.cloudflare.health.version_tag, "cf-tag");
-                assert.equal(body.upstreams.render.health.version_tag, "render-tag");
-                assert.equal(calls.length, 4);
+        const previousSha = process.env.VERCEL_GIT_COMMIT_SHA;
+        process.env.VERCEL_GIT_COMMIT_SHA = "c".repeat(40);
+        try {
+                const { fetch, calls } = recorder((url) => {
+                        const cloudflare = url.origin === CLOUDFLARE_ORIGIN;
+                        const tag = cloudflare ? "cf-tag" : "render-tag";
+                        if (url.pathname === "/health" || url.pathname === "/version") {
+                                return Response.json({ ok: true, worker_version_tag: tag });
+                        }
+                        return new Response("unexpected", { status: 500 });
+                });
+                await withIngress(fetch, async (base) => {
+                        const health = await fetchClient(`${base}/health`);
+                        assert.equal(health.status, 200);
+                        const body = await health.json() as any;
+                        assert.equal(body.role, "vercel-ingress");
+                        assert.equal(body.commit_sha, "c".repeat(40));
+                        assert.equal(body.synchronized_runtime, false);
+                        assert.equal(body.upstreams.cloudflare.health.version_tag, "cf-tag");
+                        assert.equal(body.upstreams.render.health.version_tag, "render-tag");
+                        assert.equal(calls.length, 4);
 
-                const version = await fetchClient(`${base}/version`);
-                assert.equal(version.status, 200);
-                assert.equal((await version.json() as any).upstreams.cloudflare.version.version_tag, "cf-tag");
-        });
+                        const version = await fetchClient(`${base}/version`);
+                        assert.equal(version.status, 200);
+                        const versionBody = await version.json() as any;
+                        assert.equal(versionBody.commit_sha, "c".repeat(40));
+                        assert.equal(versionBody.upstreams.cloudflare.version.version_tag, "cf-tag");
+                });
+        } finally {
+                if (previousSha === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA;
+                else process.env.VERCEL_GIT_COMMIT_SHA = previousSha;
+        }
+});
+
+test("reports a null ingress commit when Vercel does not provide one", async () => {
+        const previousSha = process.env.VERCEL_GIT_COMMIT_SHA;
+        delete process.env.VERCEL_GIT_COMMIT_SHA;
+        try {
+                const { fetch } = recorder(() => Response.json({ ok: true, worker_version_tag: "tag" }));
+                await withIngress(fetch, async (base) => {
+                        const body = await (await fetchClient(`${base}/health`)).json() as any;
+                        assert.equal(body.commit_sha, null);
+                        assert.equal(body.synchronized_runtime, false);
+                });
+        } finally {
+                if (previousSha !== undefined) process.env.VERCEL_GIT_COMMIT_SHA = previousSha;
+        }
 });
 
 test("reports upstream failure in aggregated health", async () => {

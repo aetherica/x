@@ -144,6 +144,7 @@ async function aggregate(fetchImpl: typeof fetch, timeoutMs: number): Promise<{ 
                 body: {
                         ok,
                         role: "vercel-ingress",
+                        commit_sha: process.env.VERCEL_GIT_COMMIT_SHA ?? null,
                         synchronized_runtime: false,
                         upstreams: {
                                 cloudflare: { origin: CLOUDFLARE_ORIGIN, health: cloudflareHealth, version: cloudflareVersion },
