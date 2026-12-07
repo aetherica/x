@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "source_of_truth": {
+    "provider": "github",
+    "repository": "aetherica/x",
+    "branch": "main"
+  },
+  "contracts": {
+    "engine_protocol": "2.0.0",
+    "gate": "2.1.0",
+    "core_mcp_protocol": "2026-07-28",
+    "browser_mcp_protocol": "2025-11-25",
+    "core_resource_path": "/mcp",
+    "browser_resource_path": "/browser-mcp",
+    "browser_admission_scope": "browser:access",
+    "browser_operation_scopes": [
+      "browser:read",
+      "browser:write",
+      "browser:submit"
+    ]
+  },
+  "providers": [
+    {
+      "id": "cloudflare-front-door",
+      "display_name": "Cloudflare Worker x (front door)",
+      "role": "production-control-plane",
+      "runtime": "cloudflare-worker",
+      "source_branch": "main",
+      "deploy_mode": "manual-environment-gated",
+      "endpoint": "https://x.aetherica.workers.dev",
+      "version_path": "/version",
+      "health_path": "/health",
+      "oauth_metadata_path": "/.well-known/oauth-authorization-server",
+      "http_mcp": true,
+      "resources": [
+        "/mcp"
+      ],
+      "browser_mcp": false,
+      "live_check": true,
+      "config_paths": [
+        "deploy/x-front/wrangler.jsonc"
+      ],
+      "notes": "Front door only; routes the APP service binding to rigorx-mcp. Production deploy is manual and environment-gated."
+    },
+    {
+      "id": "cloudflare-core",
+      "display_name": "Cloudflare Worker rigorx-mcp",
+      "role": "production-control-plane",
+      "runtime": "cloudflare-worker",
+      "source_branch": "main",
+      "deploy_mode": "manual-environment-gated",
+      "endpoint": "https://x.aetherica.workers.dev",
+      "version_path": "/version",
+      "health_path": "/health",
+      "oauth_metadata_path": "/.well-known/oauth-authorization-server",
+      "http_mcp": true,
+      "resources": [
+        "/mcp"
+      ],
+      "browser_mcp": false,
+      "live_check": true,
+      "config_paths": [
+        "deploy/cloudflare-ts/wrangler.jsonc"
+      ],
+      "notes": "Production RIGOR-X /mcp and OAuth authority. Browser MCP is not mounted on Cloudflare; its token audience and scopes remain separate."
+    },
+    {
+      "id": "render-runtime",
+      "display_name": "Render Node runtime x",
+      "role": "compatibility-staging",
+      "runtime": "node-docker",
+      "service_id": "srv-dc4lshbl550s739r9580",
+      "source_branch": "main",
+      "deploy_mode": "auto-main",
+      "endpoint": "https://x-8xah.onrender.com",
+      "version_path": "/version",
+      "health_path": "/health",
+      "oauth_metadata_path": "/.well-known/oauth-authorization-server",
+      "http_mcp": true,
+      "resources": [
+        "/mcp",
+        "/browser-mcp"
+      ],
+      "browser_mcp": true,
+      "browser_store": "single-process-sqlite",
+      "live_check": true,
+      "config_paths": [
+        "deploy/node/Dockerfile",
+        "deploy/node/.env.example"
+      ],
+      "notes": "Compatibility/staging runtime, not a second production authority. Browser MCP is default-off and remains fail-closed; when enabled it uses one process and single-process SQLite."
+    },
+    {
+      "id": "render-staging",
+      "display_name": "Render x-staging-runtime",
+      "role": "divergent-staging",
+      "runtime": "node-docker",
+      "source_branch": "staging",
+      "deploy_mode": "auto-branch",
+      "endpoint": null,
+      "http_mcp": true,
+      "resources": [
+        "/mcp",
+        "/browser-mcp"
+      ],
+      "browser_mcp": true,
+      "live_check": false,
+      "config_paths": [
+        "deploy/node/Dockerfile"
+      ],
+      "notes": "Tracks the divergent staging branch at an older commit. It is not a source of truth, release candidate, or production authority."
+    },
+    {
+      "id": "render-browser-mcp-legacy",
+      "display_name": "Render aetherica-browser-mcp-rc",
+      "role": "legacy-duplicate",
+      "runtime": "node-docker",
+      "service_id": "srv-dc5ippsipgvc73chdelg",
+      "source_branch": "main",
+      "deploy_mode": "auto-main",
+      "endpoint": null,
+      "http_mcp": true,
+      "resources": [
+        "/browser-mcp"
+      ],
+      "browser_mcp": true,
+      "live_check": false,
+      "config_paths": [
+        "deploy/node/Dockerfile"
+      ],
+      "notes": "Legacy release-candidate service tracking main. It is not the canonical Browser MCP origin; retirement requires an owner decision."
+    },
+    {
+      "id": "vercel-project",
+      "display_name": "Vercel project x (ingress proxy)",
+      "role": "ingress-proxy",
+      "runtime": "vercel-node-ingress",
+      "project_id": "prj_4tg8cUUUSPcwa519iiZUoK6FCNdZ",
+      "source_branch": "main",
+      "deploy_mode": "auto-main",
+      "endpoint": null,
+      "http_mcp": false,
+      "resources": [],
+      "browser_mcp": false,
+      "live_check": false,
+      "root_directory": "browser",
+      "entrypoint": "browser/server.ts",
+      "config_paths": [
+        "browser/server.ts",
+        "browser/package.json",
+        "browser/api/ingress.ts",
+        "browser/vercel.json"
+      ],
+      "notes": "Synchronized ingress proxy, not an independent MCP runtime or failover. browser/api/ingress.ts forwards only /mcp and its metadata to Cloudflare and /browser-mcp and its metadata to Render; /health and /version aggregate upstream status/version tags. No database, OAuth client, token store or owner store. SSO remains enabled. Cloudflare and Render keep separate owner snapshots (DO vs PgOwnerStore) and exact resource audiences; Render Browser MCP is not synchronized.",
+      "ingress_entrypoint": "browser/api/ingress.ts",
+      "ingress_routes": {
+        "/mcp": "https://x.aetherica.workers.dev",
+        "/.well-known/oauth-protected-resource/mcp": "https://x.aetherica.workers.dev",
+        "/browser-mcp": "https://x-8xah.onrender.com",
+        "/.well-known/oauth-protected-resource/browser-mcp": "https://x-8xah.onrender.com"
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ OAuth tokens, account identifiers or production data to this file or to any issu
 | Persistent staging storage | Supabase Postgres `rigor.x`, private schema `rigorx_private` | Staging only; `STORAGE=postgres`; never production authority |
 | Identity providers | Google OAuth and GitHub OAuth | Existing integrations; ChatGPT/OpenAI OAuth is optional and separate from API inference |
 | External model inference | Host model (Claude/ChatGPT) calling MCP | No mandatory OpenAI API key or paid inference in the product path |
-| Railway and Vercel | Parked | No production dependency; no paid plan or resource without owner approval |
+| Railway and Vercel | Parked / ingress only | No production dependency; no paid plan or resource without owner approval. Vercel's `browser/api/ingress.ts` is an allowlisted reverse proxy to the Cloudflare and Render issuers, not an independent MCP runtime or owner store; SSO stays enabled. See [Deployment matrix](deployment-matrix.md). |
 
 ## 2. Secret-name inventory (names only)
 

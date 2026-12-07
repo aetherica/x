@@ -20,6 +20,7 @@
     "server.ts",
     "server.test.ts",
     "sessions/**/*.ts",
-    "hosted/**/*.ts"
+    "hosted/**/*.ts",
+    "api/**/*.ts"
   ]
 }

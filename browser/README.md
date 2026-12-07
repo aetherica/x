@@ -22,6 +22,28 @@ Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25
 - Hosted service factory composes providers, storage, runtime and registry without launching a provider session.
 - Provider/runtime/session/registry tests run in Browser Core CI.
 
+## Vercel ingress (proxy only)
+
+The Vercel project rooted at `browser/` can expose one allowlisted ingress for the existing upstream
+resources. `browser/api/ingress.ts` forwards `/mcp` and its protected-resource metadata to
+`https://x.aetherica.workers.dev`, and `/browser-mcp` and its protected-resource metadata to
+`https://x-8xah.onrender.com`. `/health` and `/version` aggregate both upstreams' status and version
+tags.
+
+This is **not** an independent runtime, failover or shared owner store. It has no database, OAuth
+client or token store; clients authorize directly with each upstream issuer. It never proxies
+`/authorize`, `/token`, `/register`, account routes or arbitrary targets. Upstream `401`
+challenges, metadata, request bodies and streaming responses pass through unchanged; cookies,
+`Host`, forwarding headers and hop-by-hop headers are stripped. Vercel SSO must remain enabled until
+the ingress has been tested on a preview deployment. See
+[the deployment matrix](../docs/infra/deployment-matrix.md).
+
+Render Browser MCP remains a separate OAuth resource. Cloudflare and Render can share PostgreSQL
+OAuth KV/account records, but owner snapshots remain Cloudflare Durable Object vs `PgOwnerStore`,
+and exact audience validation means a Cloudflare `/mcp` token is not valid for Render
+`/browser-mcp`. Do not claim Render Browser MCP is synchronized until Cloudflare declares the
+canonical `/browser-mcp` resource and Render runs resource-only with that audience.
+
 ## Hosted runtime status
 
 The production Node runtime currently mounts the authenticated Browser MCP transport at `/browser-mcp`. Production activation uses Firefox ESR + GeckoDriver, the built-in managed egress proxy, one runtime replica, and one concurrent session per owner. The production health endpoint and Browser OAuth protected-resource metadata both return HTTP 200. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica. On an ephemeral host, a restart invalidates active local Firefox sessions; browser sessions are transient and are not intended to survive a process restart.
