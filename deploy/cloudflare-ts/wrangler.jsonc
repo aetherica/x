@@ -26,10 +26,27 @@
 			}
 		]
 	},
-	// Clients, grants and tokens of the OAuth provider (auth.ts). Tokens are stored only as hashes.
+	// OAuth clients, grants, tokens and session state now live in Supabase Postgres
+	// (rigorx_private.kv) through Hyperdrive, shared with the Render runtime. Query caching MUST
+	// be disabled on this Hyperdrive configuration: auth reads are read-after-write.
+	// Create it with: wrangler hyperdrive create rigorx-shared --connection-string=... --caching-disabled
+	// Replace the placeholder id below after the infrastructure is created.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "00000000-0000-0000-0000-000000000000"
+		}
+	],
+	// OAUTH_KV is kept declared for rollback only and is not used for auth after the shared
+	// adapter is enabled. LEGACY_OAUTH_KV is the one-time migration source; remove it only after
+	// the migration marker is committed in rigorx_private.kv.
 	"kv_namespaces": [
 		{
 			"binding": "OAUTH_KV",
+			"id": "2c84dcf183d041bbb7dd8f98a4f4b1ad"
+		},
+		{
+			"binding": "LEGACY_OAUTH_KV",
 			"id": "2c84dcf183d041bbb7dd8f98a4f4b1ad"
 		}
 	],

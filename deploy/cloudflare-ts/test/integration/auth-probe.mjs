@@ -2,7 +2,7 @@
 // `wrangler dev` (WS32 P0.6). A static bearer token is configured as a Worker var to prove that a
 // configured shared token is still not accepted (regression test for P0.1).
 // Usage (from deploy/cloudflare-ts): node test/integration/auth-probe.mjs [--node]
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,23 @@ const NODE = process.argv.includes("--node");
 const port = NODE ? 8796 : 8795;
 const base = `http://127.0.0.1:${port}`;
 const STATIC = "static-token-that-must-not-work-0001";
+// The Worker now needs the shared PostgreSQL schema (the same rigorx_private tables as the Node
+// runtime). Local wrangler dev gets a disposable connection string; CI provides a local PostgreSQL.
+const PG_URL = process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE ?? process.env.PG_TEST_URL ?? "postgres://postgres:ci-local-only@127.0.0.1:5432/postgres";
+if (!NODE) {
+        const prepared = spawnSync(process.execPath, ["--import", "../node/register.mjs", "--experimental-strip-types", "--disable-warning=ExperimentalWarning", "../node/migrate.ts"], {
+                env: { ...process.env, DATABASE_URL: PG_URL, DATABASE_SSL: "disable" }, encoding: "utf8",
+        });
+        if (prepared.status !== 0) {
+                if (process.env.CI) {
+                        console.error(prepared.stderr || prepared.stdout);
+                        console.error("shared PostgreSQL migration failed for the auth probe");
+                        process.exit(1);
+                }
+                console.log("skipping wrangler auth probe: no local PostgreSQL for the shared schema (set CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE)");
+                process.exit(0);
+        }
+}
 const dev = NODE
 	? spawn(process.execPath, ["--import", "../node/register.mjs", "--experimental-strip-types", "--disable-warning=ExperimentalWarning", "../node/server.ts"], {
 		env: { PATH: process.env.PATH, PUBLIC_ORIGIN: base, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: mkdtempSync(join(tmpdir(), "rigorx-auth-node-")),
@@ -20,7 +37,7 @@ const dev = NODE
 		stdio: ["ignore", "pipe", "pipe"] })
 	: spawn("./node_modules/.bin/wrangler", ["dev", "--port", String(port), "--ip", "127.0.0.1",
 		"--var", `RIGORX_SPIKE_TOKEN:${STATIC}`, "--var", "GOOGLE_CLIENT_ID:probe-client", "--var", "GOOGLE_CLIENT_SECRET:probe-secret", "--var", "RIGORX_RETRY_MAX_ATTEMPTS:99", "--persist-to", mkdtempSync(join(tmpdir(), "rigorx-auth-"))],
-		{ env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+		{ env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1", CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: PG_URL }, stdio: ["ignore", "pipe", "pipe"] });
 console.log(`auth probe target: ${NODE ? "Node runtime (deploy/node)" : "wrangler dev (workerd)"}`);
 let log = "";
 dev.stdout.on("data", (d) => { log += d; });

@@ -9,8 +9,9 @@
 // role the server connects as (the schema owner) can read or write.
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { SCHEMA } from "../cloudflare-ts/src/pg-schema.ts";
 
-export const SCHEMA = "rigorx_private";
+export { SCHEMA };
 /** Constant advisory lock key for migrations ("rigorx-migrate" as a 63-bit number). */
 const MIGRATION_LOCK = 0x5249_474f_524d_4947n;
 
