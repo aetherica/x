@@ -242,25 +242,43 @@ jobs:
       - name: "Portable Node runtime: container with PostgreSQL storage (explicit migration, fail-closed start, health, 401, clean stop)"
         timeout-minutes: 3
         run: |
-          set -eu
+          set -euo pipefail
           DB=postgres://postgres:ci-local-only@127.0.0.1:5432/rigorx_portable
           FAIL_DB=postgres://postgres:ci-local-only@127.0.0.1:5432/rigorx_failclosed
-          RUN="docker run --rm --network host -e NODE_ENV=development -e DATABASE_SSL=disable"
-          # A separate empty database must refuse to start before migration (exit 78).
+          RUN="docker run --network host -e NODE_ENV=development -e DATABASE_SSL=disable"
+          cleanup() { docker rm -f aeth-precheck aeth-migrate aeth-pg >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          cleanup
+          # A separate empty database must refuse to start before migration (exit 78). Bound the
+          # wait so a missing or unreachable database cannot hang the job indefinitely.
           set +e
-          timeout 20s $RUN -e DATABASE_URL=$FAIL_DB -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
+          timeout -k 5s 30s $RUN --name aeth-precheck -e DATABASE_URL=$FAIL_DB -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
           code=$?
           set -e
-          test "$code" = 78
-          # Migrate a second isolated database, then start the portable Node runtime.
-          timeout 30s $RUN -e DATABASE_URL=$DB aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
+          if [ "$code" -ne 78 ]; then
+            echo "expected EX_CONFIG 78 before migration, got $code" >&2
+            docker logs aeth-precheck 2>&1 || true
+            pg_isready -h 127.0.0.1 -p 5432 -U postgres || true
+            exit 1
+          fi
+          docker rm -f aeth-precheck >/dev/null 2>&1 || true
+          # Migrate a second isolated database, then start the portable Node runtime. The
+          # migration CLI closes its pool and exits; bound it so a stuck connection cannot
+          # consume the whole job.
+          set +e
+          timeout -k 5s 30s $RUN --name aeth-migrate -e DATABASE_URL=$DB aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
+          code=$?
+          set -e
+          if [ "$code" -ne 0 ]; then
+            echo "migration failed or timed out (exit $code)" >&2
+            docker logs aeth-migrate 2>&1 || true
+            pg_isready -h 127.0.0.1 -p 5432 -U postgres || true
+            exit "$code"
+          fi
+          docker rm -f aeth-migrate >/dev/null 2>&1 || true
           docker run -d --name aeth-pg --network host -e NODE_ENV=development -e DATABASE_SSL=disable -e DATABASE_URL=$DB -e PORT=8792 -e PUBLIC_ORIGIN=http://127.0.0.1:8792 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
-          ready=0
-          for i in $(seq 60); do
-            if curl --max-time 2 -fsS http://127.0.0.1:8792/health >/dev/null; then ready=1; break; fi
-            sleep 0.5
-          done
-          if [ "$ready" != "1" ]; then
+          if ! timeout -k 5s 45s bash -c 'until curl --max-time 3 -fsS http://127.0.0.1:8792/health >/dev/null; do sleep 0.5; done'; then
+            echo "aeth-pg did not become healthy within 45s" >&2
             docker logs aeth-pg 2>&1 || true
             pg_isready -h 127.0.0.1 -p 5432 -U postgres || true
             exit 1
@@ -268,5 +286,5 @@ jobs:
           curl --max-time 5 -fsS http://127.0.0.1:8792/health
           test "$(curl --max-time 5 -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8792/mcp -H 'content-type: application/json' -d '{}')" = 401
           docker logs aeth-pg 2>&1 | grep '"storage":{"kind":"postgres"}'
-          timeout 20s docker stop -t 15 aeth-pg
+          timeout -k 5s 20s docker stop -t 15 aeth-pg
           test "$(docker inspect aeth-pg --format '{{.State.ExitCode}}')" = 0
