@@ -7,6 +7,12 @@ import { Readable } from "node:stream";
 
 export const CLOUDFLARE_ORIGIN = "https://x.aetherica.workers.dev";
 export const RENDER_ORIGIN = "https://x-8xah.onrender.com";
+/** The one canonical OAuth issuer and core MCP resource. The ingress never issues tokens. */
+export const CANONICAL_ISSUER = CLOUDFLARE_ORIGIN;
+export const CANONICAL_CORE_RESOURCE = `${CLOUDFLARE_ORIGIN}/mcp`;
+/** Render Browser MCP is a declared, gated secondary resource with its own issuer. */
+export const BROWSER_MCP_ISSUER = RENDER_ORIGIN;
+export const BROWSER_MCP_RESOURCE = `${RENDER_ORIGIN}/browser-mcp`;
 
 const MCP_METHODS = new Set(["POST", "GET", "DELETE", "OPTIONS"]);
 const METADATA_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -40,8 +46,13 @@ const HEALTH_PATHS = new Set(["/health", "/version"]);
 export interface IngressOptions {
         /** Injected for tests; production uses the global fetch. */
         fetch?: typeof fetch;
-        /** Maximum time for the two health/version probes. */
+        /** Maximum time for the health/version probes. */
         probeTimeoutMs?: number;
+        /**
+         * Probe the gated Render Browser MCP upstream as well. Off by default: Render Free sleeps
+         * when idle, and a canonical /mcp request must not wake it. The identity workflow opts in.
+         */
+        probeRender?: boolean;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, head = false): void {
@@ -130,25 +141,92 @@ async function probe(origin: string, path: string, fetchImpl: typeof fetch, sign
         }
 }
 
-async function aggregate(fetchImpl: typeof fetch, timeoutMs: number): Promise<{ status: number; body: unknown }> {
+function releaseIdentity(): { commit_sha: string | null; tag: string | null } {
+        const raw = (process.env.VERCEL_GIT_COMMIT_SHA ?? "").trim();
+        return { commit_sha: raw || null, tag: raw ? raw.slice(0, 12) : null };
+}
+
+function renderProbeEnabled(options: IngressOptions): boolean {
+        if (options.probeRender !== undefined) return options.probeRender;
+        return (process.env.AETHERICA_INGRESS_PROBE_RENDER ?? "").trim().toLowerCase() === "true";
+}
+
+async function aggregate(fetchImpl: typeof fetch, timeoutMs: number, probeRender: boolean): Promise<{ status: number; body: unknown }> {
         const signal = AbortSignal.timeout(timeoutMs);
         const [cloudflareHealth, cloudflareVersion, renderHealth, renderVersion] = await Promise.all([
                 probe(CLOUDFLARE_ORIGIN, "/health", fetchImpl, signal),
                 probe(CLOUDFLARE_ORIGIN, "/version", fetchImpl, signal),
-                probe(RENDER_ORIGIN, "/health", fetchImpl, signal),
-                probe(RENDER_ORIGIN, "/version", fetchImpl, signal),
+                ...(probeRender
+                        ? [probe(RENDER_ORIGIN, "/health", fetchImpl, signal), probe(RENDER_ORIGIN, "/version", fetchImpl, signal)]
+                        : [Promise.resolve(null), Promise.resolve(null)]),
         ]);
-        const ok = cloudflareHealth.ok && renderHealth.ok;
+        const own = releaseIdentity();
+        const canonicalOk = cloudflareHealth.ok && cloudflareVersion.ok;
+        const cloudflareMatches = own.tag !== null && cloudflareVersion.version_tag === own.tag;
+        const renderOk = renderHealth?.ok === true && renderVersion?.ok === true;
+        const renderMatches = probeRender ? own.tag !== null && renderVersion?.version_tag === own.tag : null;
+        // Green health is not synchronization. The identity claim requires every probed host to
+        // answer healthy with the same 12-character commit tag as this Vercel deployment.
+        const synchronized = canonicalOk && cloudflareMatches && (!probeRender || (renderOk && renderMatches === true));
         return {
-                status: ok ? 200 : 503,
+                // The canonical ingress is usable while Cloudflare is healthy; the gated Render
+                // Browser MCP resource cannot make canonical /mcp unavailable.
+                status: canonicalOk ? 200 : 503,
                 body: {
-                        ok,
+                        ok: canonicalOk,
                         role: "vercel-ingress",
-                        commit_sha: process.env.VERCEL_GIT_COMMIT_SHA ?? null,
+                        commit_sha: own.commit_sha,
                         synchronized_runtime: false,
+                        degraded: canonicalOk && probeRender && !renderOk,
+                        all_probed_upstreams_ok: canonicalOk && (!probeRender || renderOk),
+                        canonical: {
+                                issuer: CANONICAL_ISSUER,
+                                resource: CANONICAL_CORE_RESOURCE,
+                                health: cloudflareHealth,
+                                version: cloudflareVersion,
+                                identity_matches: cloudflareMatches,
+                        },
+                        browser_mcp: {
+                                status: "gated",
+                                canonical: false,
+                                issuer: BROWSER_MCP_ISSUER,
+                                resource: BROWSER_MCP_RESOURCE,
+                                runtime_synchronized: false,
+                                probed: probeRender,
+                                ...(probeRender ? { health: renderHealth, version: renderVersion, identity_matches: renderMatches } : {}),
+                                note: "Render Browser MCP is a separate OAuth issuer/resource. Its owner state and browser sessions are not synchronized with Cloudflare.",
+                        },
+                        identity: {
+                                source: "VERCEL_GIT_COMMIT_SHA",
+                                commit_sha: own.commit_sha,
+                                tag: own.tag,
+                                synchronized,
+                                scope: probeRender ? "canonical-and-gated-browser" : "canonical-only",
+                                upstreams: {
+                                        cloudflare: {
+                                                origin: CLOUDFLARE_ORIGIN,
+                                                health_ok: cloudflareHealth.ok,
+                                                version_ok: cloudflareVersion.ok,
+                                                version_tag: cloudflareVersion.version_tag,
+                                                matches: cloudflareMatches,
+                                        },
+                                        render: probeRender
+                                                ? {
+                                                        origin: RENDER_ORIGIN,
+                                                        role: "gated-browser-resource",
+                                                        health_ok: renderHealth?.ok === true,
+                                                        version_ok: renderVersion?.ok === true,
+                                                        version_tag: renderVersion?.version_tag ?? null,
+                                                        matches: renderMatches,
+                                                }
+                                                : { origin: RENDER_ORIGIN, role: "gated-browser-resource", probed: false },
+                                },
+                        },
                         upstreams: {
                                 cloudflare: { origin: CLOUDFLARE_ORIGIN, health: cloudflareHealth, version: cloudflareVersion },
-                                render: { origin: RENDER_ORIGIN, health: renderHealth, version: renderVersion },
+                                render: probeRender
+                                        ? { origin: RENDER_ORIGIN, health: renderHealth, version: renderVersion }
+                                        : { origin: RENDER_ORIGIN, probed: false },
                         },
                 },
         };
@@ -158,6 +236,7 @@ async function aggregate(fetchImpl: typeof fetch, timeoutMs: number): Promise<{ 
 export function createIngressHandler(options: IngressOptions = {}): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
         const fetchImpl = options.fetch ?? fetch;
         const timeoutMs = options.probeTimeoutMs ?? 5_000;
+        const probeRender = renderProbeEnabled(options);
         return async (req, res) => {
                 const raw = req.url ?? "";
                 // Origin-form only. An absolute-form or network-path target could move the origin.
@@ -177,7 +256,7 @@ export function createIngressHandler(options: IngressOptions = {}): (req: Incomi
                                 res.writeHead(405, { allow: "GET, HEAD", "cache-control": "no-store" }).end();
                                 return;
                         }
-                        const result = await aggregate(fetchImpl, timeoutMs);
+                        const result = await aggregate(fetchImpl, timeoutMs, probeRender);
                         sendJson(res, result.status, result.body, req.method === "HEAD");
                         return;
                 }

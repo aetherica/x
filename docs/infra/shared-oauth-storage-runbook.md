@@ -12,6 +12,41 @@ for OAuth clients, grants, tokens, sign-in/session state and the account registr
   `aws-1-ap-southeast-1.pooler.supabase.com:5432` (session pooler). Use that same project and role.
   Do not create a second database for the Worker.
 
+## Current status (2026-12-07)
+
+- Code and tests for the shared adapter are on `main`. The Cloudflare production release is
+  **blocked** on infrastructure that only the owner can activate: `rigorx_cf_worker` is `NOLOGIN`,
+  and the committed `HYPERDRIVE` binding is still the placeholder
+  `00000000-0000-0000-0000-000000000000`. The approved release workflow now fails fast until the
+  role is activated, a caching-disabled Hyperdrive configuration exists, and `HYPERDRIVE_ID` is set.
+- The Render runtime is on `main` and reports the shared database configuration through its own
+  `DATABASE_URL`; it does not use Hyperdrive.
+- Render Browser MCP remains a separate gated OAuth resource with its own issuer. Sharing `kv` does
+  not make its tokens valid for Cloudflare `/mcp` or vice versa.
+- Release identity is checked separately from health: every probed host must report the same
+  12-character commit tag as the expected `main` SHA. See
+  [`deployment-matrix.md`](deployment-matrix.md).
+
+## Transaction and concurrency semantics
+
+There is no active-active writer for owner data and no split-brain fallback:
+
+- OAuth/account KV writes are single-row `INSERT ... ON CONFLICT DO UPDATE` statements; reads are
+  immediately consistent because Hyperdrive query caching is disabled. There is deliberately no
+  independent Cloudflare KV/D1 auth path.
+- The account registry's multi-statement operations run in one PostgreSQL transaction on a
+  dedicated connection (`pgAccountsDb.batch`).
+- The legacy KV migration takes a PostgreSQL advisory transaction lock, copies exact values and
+  TTLs, and commits the migration marker in the same transaction. A second run sees the marker and
+  does nothing.
+- Owner snapshots on Render use a per-owner advisory lock plus compare-and-swap on
+  `(version, generation)`, bounded retries with jitter, and return only after `COMMIT`. Deletion
+  writes a tombstone and removes the owner's grants/tokens in one transaction.
+- Cloudflare owner data stays in per-owner Durable Objects with one storage transaction per
+  operation. It is not written by Render.
+- Migrations are versioned, checksum-checked, applied only by the explicit migration command under
+  an advisory lock, and the server refuses to start on a missing, changed or newer schema.
+
 Owner-run data does **not** move:
 
 - Cloudflare keeps each owner's runs and memory in the existing Durable Object (`OWNER_RUNS`).

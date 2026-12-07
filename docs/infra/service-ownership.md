@@ -13,11 +13,11 @@ OAuth tokens, account identifiers or production data to this file or to any issu
 | Production runtime and public origin | Cloudflare Worker `x` | Keep `https://x.aetherica.workers.dev`; front door only |
 | MCP/OAuth/control plane | Cloudflare Worker `rigorx-mcp` | `deploy/cloudflare-ts`; do not fork production logic |
 | Front door routing | `x` service binding `APP` → `rigorx-mcp` | Keep the service binding; `LAB` → `rigorx-lab` is the invitation-only `/ai` surface |
-| Account identity registry | D1 `ACCOUNTS_DB` → `aetherica-accounts` | Production authority for accounts and linked identities |
-| OAuth clients/grants/tokens | KV `OAUTH_KV` → `rigorx-mcp-oauth` | Tokens stored as hashes; not copied to another host |
-| Per-owner run state | Durable Object `OWNER_RUNS` class `OwnerRuns` | SQLite-backed, migration tag `v1`; preserve namespace and class identity |
-| Staging / portable runtime | Render Free Node service `x` | Staging and backup only; never a second production authority |
-| Persistent staging storage | Supabase Postgres `rigor.x`, private schema `rigorx_private` | Staging only; `STORAGE=postgres`; never production authority |
+| Account identity registry | Shared Supabase Postgres `rigorx_private.accounts` / `identities` (Hyperdrive on Cloudflare, session pooler on Render) | Production authority for accounts and linked identities. D1 `ACCOUNTS_DB` remains declared for rollback only. |
+| OAuth clients/grants/tokens | Shared Supabase Postgres `rigorx_private.kv` (Hyperdrive on Cloudflare, session pooler on Render) | Tokens stored as hashes; shared OAuth/session state, never copied between stores. Legacy KV `OAUTH_KV` is a one-time migration source and rollback path only. |
+| Per-owner run state | Durable Object `OWNER_RUNS` class `OwnerRuns` | SQLite-backed, migration tag `v1`; preserve namespace and class identity. Render owner snapshots remain separate and are not shared. |
+| Staging / portable runtime | Render Free Node service `x` | Staging, gated Browser MCP resource and compatibility only; never a second production authority |
+| Shared auth/account database | Supabase Postgres `rigor.x`, private schema `rigorx_private` | Shared durable OAuth/account state for Cloudflare and Render. Owner snapshots stay separate. A database outage fails both hosts closed; this is not active-active HA. |
 | Identity providers | Google OAuth and GitHub OAuth | Existing integrations; ChatGPT/OpenAI OAuth is optional and separate from API inference |
 | External model inference | Host model (Claude/ChatGPT) calling MCP | No mandatory OpenAI API key or paid inference in the product path |
 | Railway and Vercel | Parked / ingress only | No production dependency; no paid plan or resource without owner approval. Vercel's `browser/api/ingress.ts` is an allowlisted reverse proxy to the Cloudflare and Render issuers, not an independent MCP runtime or owner store; SSO stays enabled. See [Deployment matrix](deployment-matrix.md). |
@@ -26,9 +26,11 @@ OAuth tokens, account identifiers or production data to this file or to any issu
 
 Never print values. A secret is created or rotated only by the owner.
 
-**GitHub Actions `production` environment:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
-The `cloudflare-production-release.yml` workflow reads both after the verify job and the
-`production` environment gate.
+**GitHub Actions `production` environment:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+`HYPERDRIVE_ID`. The `cloudflare-production-release.yml` workflow reads them after the verify job
+and the `production` environment gate. `HYPERDRIVE_ID` is the caching-disabled Hyperdrive
+configuration for the shared Supabase database; the deploy fails fast while the committed binding
+is still the placeholder.
 
 **Other GitHub Actions secrets:** `STAGING_DATABASE_URL`, `STAGING_DATABASE_CA_CERT`.
 **GitHub Actions variable:** `AGE_BACKUP_RECIPIENT` (public age recipient, not a secret value).
@@ -42,10 +44,13 @@ reviewed rotation. Optional Browser MCP provider values stay disabled by default
 `HYPERBROWSER_API_KEY`, `HYPERBROWSER_PROXY_SERVER`, `HYPERBROWSER_PROXY_USERNAME`,
 `HYPERBROWSER_PROXY_PASSWORD`.
 
-**Browser MCP configuration (not secrets):** `AETHERICA_BROWSER_MCP_ENABLED` (default `false`),
-`AETHERICA_BROWSER_PROVIDER_ORDER`, `AETHERICA_BROWSER_EGRESS_MODE`,
+**Browser MCP configuration (not secrets):** `AETHERICA_BROWSER_MCP_ENABLED` (code default
+`false`; the live Render service advertises `/browser-mcp`, so it is explicitly enabled there as a
+gated resource), `AETHERICA_BROWSER_PROVIDER_ORDER`, `AETHERICA_BROWSER_EGRESS_MODE`,
 `AETHERICA_BROWSER_PROVIDER_EGRESS`, `AETHERICA_BROWSER_REPLICAS` (must be `1`),
-`WEB_CONCURRENCY` (must be `1` when Browser MCP is enabled).
+`WEB_CONCURRENCY` (must be `1` when Browser MCP is enabled). Vercel's
+`AETHERICA_INGRESS_PROBE_RENDER` (default `false`) controls whether the ingress health report wakes
+the free Render service; it never changes proxying.
 
 ## 3. Zero-cost ceilings (hard limits, not targets)
 
@@ -57,8 +62,8 @@ Verify current provider limits before changing a quota; providers can revise pla
 | Cloudflare D1 Free | Row read/write quotas | Bounded, indexed queries; no synthetic writes |
 | Cloudflare Durable Objects | SQLite-backed storage limits | Preserve owner isolation and class identity |
 | App quotas (`wrangler.jsonc`) | 2,000 calls/day, 100 runs/day, 500 stored runs, 120 burst/minute, 200 fetches/day | These must remain below the provider free ceilings; enforced by `tests/test_zero_cost_policy.py` |
-| Render Free | Sleeps after 15 minutes idle; ephemeral disk | Staging only; no uptime pings; keep Postgres persistence |
-| Supabase Free | 500 MB database; limited active projects; can pause | Staging only; monitor pause/size; never sole production store |
+| Render Free | Sleeps after 15 minutes idle; ephemeral disk | Staging, gated Browser MCP and compatibility only; no uptime pings; keep Postgres persistence |
+| Supabase Free | 500 MB database; limited active projects; can pause | Shared OAuth/account state is a production auth dependency; monitor pause/size. A pause fails both hosts closed; no split-brain fallback. Owner snapshots remain staging-only. |
 | Railway Free | Small allowance; current deployment failed | Parked; no failover without a tested zero-cost plan |
 | Vercel Hobby | Not connected to the canonical production origin | Optional previews only; not a production target |
 | Model inference | Usage-billed | No API billing enablement; host model runs MCP tools |

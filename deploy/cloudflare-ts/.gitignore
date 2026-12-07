@@ -1,3 +1,6 @@
 node_modules/
 .wrangler/
 .dev.vars
+
+# Temporary config written by scripts/deploy.mjs when HYPERDRIVE_ID overrides the committed binding
+.wrangler.production-*.jsonc

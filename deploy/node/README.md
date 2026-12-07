@@ -229,6 +229,12 @@ as the default and legacy-grant resource, preserving older clients that omit the
 `resource` parameter. Tokens are validated for the exact resource audience; a RIGOR-X token is not
 accepted by Browser MCP, and a Browser MCP token is not accepted by RIGOR-X.
 
+In the canonical deployment matrix, Render Browser MCP is an explicitly **gated secondary
+resource**, not a canonical issuer or failover. The canonical issuer and core resource are
+`https://x.aetherica.workers.dev` and `/mcp`. Vercel proxies `/browser-mcp` to this Node runtime but
+does not issue tokens; its health/version report marks Browser MCP as gated and
+`runtime_synchronized: false`. See `docs/infra/deployment-matrix.md`.
+
 Provider credentials are read only from the dedicated provider environment variables listed in
 `.env.example` and are not copied into RIGOR-X application configuration or logs. Service startup
 does not call a provider or create a browser session; a provider session starts only after an

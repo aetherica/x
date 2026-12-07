@@ -2,7 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
-import { createIngressHandler, CLOUDFLARE_ORIGIN, RENDER_ORIGIN } from "./ingress.ts";
+import {
+        createIngressHandler,
+        CLOUDFLARE_ORIGIN,
+        RENDER_ORIGIN,
+        CANONICAL_ISSUER,
+        CANONICAL_CORE_RESOURCE,
+        BROWSER_MCP_ISSUER,
+        BROWSER_MCP_RESOURCE,
+        type IngressOptions,
+} from "./ingress.ts";
 
 type Call = { url: string; init?: RequestInit };
 type Responder = (url: URL, init?: RequestInit) => Response | Promise<Response>;
@@ -17,8 +26,8 @@ function recorder(respond: Responder): { fetch: typeof fetch; calls: Call[] } {
         return { fetch: fetchImpl, calls };
 }
 
-async function withIngress(fetchImpl: typeof fetch, fn: (base: string, port: number) => Promise<void>): Promise<void> {
-        const handler = createIngressHandler({ fetch: fetchImpl, probeTimeoutMs: 100 });
+async function withIngress(fetchImpl: typeof fetch, fn: (base: string, port: number) => Promise<void>, options: Partial<IngressOptions> = {}): Promise<void> {
+        const handler = createIngressHandler({ fetch: fetchImpl, probeTimeoutMs: 100, ...options });
         const server = createServer((req, res) => {
                 handler(req, res).catch(() => {
                         if (!res.headersSent) res.writeHead(500).end();
@@ -193,67 +202,136 @@ test("streams the request body and the response body", async () => {
         });
 });
 
-test("aggregates health and version tags without claiming runtime synchronization", async () => {
+const SHA = "c".repeat(40);
+const TAG = SHA.slice(0, 12);
+
+function withCommit<T>(sha: string | undefined, fn: () => Promise<T>): Promise<T> {
         const previousSha = process.env.VERCEL_GIT_COMMIT_SHA;
-        process.env.VERCEL_GIT_COMMIT_SHA = "c".repeat(40);
-        try {
-                const { fetch, calls } = recorder((url) => {
-                        const cloudflare = url.origin === CLOUDFLARE_ORIGIN;
-                        const tag = cloudflare ? "cf-tag" : "render-tag";
-                        if (url.pathname === "/health" || url.pathname === "/version") {
-                                return Response.json({ ok: true, worker_version_tag: tag });
-                        }
-                        return new Response("unexpected", { status: 500 });
-                });
+        if (sha === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA;
+        else process.env.VERCEL_GIT_COMMIT_SHA = sha;
+        return fn().finally(() => {
+                if (previousSha === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA;
+                else process.env.VERCEL_GIT_COMMIT_SHA = previousSha;
+        });
+}
+
+test("reports the canonical issuer/resource and does not probe the sleeping Render resource by default", async () => {
+        await withCommit(SHA, async () => {
+                const { fetch, calls } = recorder(() => Response.json({ ok: true, worker_version_tag: TAG }));
                 await withIngress(fetch, async (base) => {
                         const health = await fetchClient(`${base}/health`);
                         assert.equal(health.status, 200);
                         const body = await health.json() as any;
                         assert.equal(body.role, "vercel-ingress");
-                        assert.equal(body.commit_sha, "c".repeat(40));
+                        assert.equal(body.commit_sha, SHA);
                         assert.equal(body.synchronized_runtime, false);
-                        assert.equal(body.upstreams.cloudflare.health.version_tag, "cf-tag");
-                        assert.equal(body.upstreams.render.health.version_tag, "render-tag");
-                        assert.equal(calls.length, 4);
+                        assert.equal(body.canonical.issuer, CANONICAL_ISSUER);
+                        assert.equal(body.canonical.resource, CANONICAL_CORE_RESOURCE);
+                        assert.equal(body.canonical.identity_matches, true);
+                        assert.equal(body.browser_mcp.status, "gated");
+                        assert.equal(body.browser_mcp.canonical, false);
+                        assert.equal(body.browser_mcp.issuer, BROWSER_MCP_ISSUER);
+                        assert.equal(body.browser_mcp.resource, BROWSER_MCP_RESOURCE);
+                        assert.equal(body.browser_mcp.runtime_synchronized, false);
+                        assert.equal(body.browser_mcp.probed, false);
+                        assert.equal(body.identity.synchronized, true);
+                        assert.equal(body.identity.scope, "canonical-only");
+                        assert.equal(body.identity.upstreams.render.probed, false);
+                        assert.equal(calls.length, 2); // /health and /version on Cloudflare only
 
                         const version = await fetchClient(`${base}/version`);
                         assert.equal(version.status, 200);
                         const versionBody = await version.json() as any;
-                        assert.equal(versionBody.commit_sha, "c".repeat(40));
-                        assert.equal(versionBody.upstreams.cloudflare.version.version_tag, "cf-tag");
+                        assert.equal(versionBody.commit_sha, SHA);
+                        assert.equal(versionBody.canonical.version.version_tag, TAG);
+                        assert.equal(versionBody.identity.synchronized, true);
                 });
-        } finally {
-                if (previousSha === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA;
-                else process.env.VERCEL_GIT_COMMIT_SHA = previousSha;
-        }
+        });
+});
+
+test("reports commit drift when the probed upstream is healthy but on another commit", async () => {
+        await withCommit(SHA, async () => {
+                const { fetch, calls } = recorder((url) => {
+                        const tag = url.origin === CLOUDFLARE_ORIGIN ? TAG : "dddddddddddd";
+                        return Response.json({ ok: true, worker_version_tag: tag });
+                });
+                await withIngress(fetch, async (base) => {
+                        const res = await fetchClient(`${base}/health`);
+                        assert.equal(res.status, 200);
+                        const body = await res.json() as any;
+                        assert.equal(body.ok, true);
+                        assert.equal(body.identity.synchronized, false);
+                        assert.equal(body.identity.scope, "canonical-and-gated-browser");
+                        assert.equal(body.identity.upstreams.cloudflare.matches, true);
+                        assert.equal(body.identity.upstreams.render.matches, false);
+                        assert.equal(body.identity.upstreams.render.version_tag, "dddddddddddd");
+                        assert.equal(body.browser_mcp.runtime_synchronized, false);
+                        assert.equal(body.all_probed_upstreams_ok, true);
+                        assert.equal(calls.length, 4);
+                }, { probeRender: true });
+        });
+});
+
+test("claims identity synchronization only when every probed host is healthy on the same commit", async () => {
+        await withCommit(SHA, async () => {
+                const { fetch } = recorder(() => Response.json({ ok: true, worker_version_tag: TAG }));
+                await withIngress(fetch, async (base) => {
+                        const body = await (await fetchClient(`${base}/health`)).json() as any;
+                        assert.equal(body.identity.synchronized, true);
+                        assert.equal(body.identity.upstreams.cloudflare.matches, true);
+                        assert.equal(body.identity.upstreams.render.matches, true);
+                        // Release identity matching is not a claim that runtime data or sessions are shared.
+                        assert.equal(body.synchronized_runtime, false);
+                        assert.equal(body.browser_mcp.runtime_synchronized, false);
+                }, { probeRender: true });
+        });
+});
+
+test("canonical health stays available when the gated Render resource is offline", async () => {
+        await withCommit(SHA, async () => {
+                const { fetch } = recorder((url) => {
+                        if (url.origin === RENDER_ORIGIN) throw new Error("offline");
+                        return Response.json({ ok: true, worker_version_tag: TAG });
+                });
+                await withIngress(fetch, async (base) => {
+                        const res = await fetchClient(`${base}/health`);
+                        assert.equal(res.status, 200);
+                        const body = await res.json() as any;
+                        assert.equal(body.ok, true);
+                        assert.equal(body.degraded, true);
+                        assert.equal(body.all_probed_upstreams_ok, false);
+                        assert.equal(body.identity.synchronized, false);
+                        assert.equal(body.upstreams.render.health.status, 0);
+                }, { probeRender: true });
+        });
+});
+
+test("returns 503 when the canonical Cloudflare upstream is offline", async () => {
+        await withCommit(SHA, async () => {
+                const { fetch } = recorder((url) => {
+                        if (url.origin === CLOUDFLARE_ORIGIN) throw new Error("offline");
+                        return Response.json({ ok: true, worker_version_tag: TAG });
+                });
+                await withIngress(fetch, async (base) => {
+                        const res = await fetchClient(`${base}/health`);
+                        assert.equal(res.status, 503);
+                        const body = await res.json() as any;
+                        assert.equal(body.ok, false);
+                        assert.equal(body.identity.synchronized, false);
+                }, { probeRender: true });
+        });
 });
 
 test("reports a null ingress commit when Vercel does not provide one", async () => {
-        const previousSha = process.env.VERCEL_GIT_COMMIT_SHA;
-        delete process.env.VERCEL_GIT_COMMIT_SHA;
-        try {
+        await withCommit(undefined, async () => {
                 const { fetch } = recorder(() => Response.json({ ok: true, worker_version_tag: "tag" }));
                 await withIngress(fetch, async (base) => {
                         const body = await (await fetchClient(`${base}/health`)).json() as any;
                         assert.equal(body.commit_sha, null);
                         assert.equal(body.synchronized_runtime, false);
+                        assert.equal(body.identity.synchronized, false);
+                        assert.equal(body.identity.tag, null);
                 });
-        } finally {
-                if (previousSha !== undefined) process.env.VERCEL_GIT_COMMIT_SHA = previousSha;
-        }
-});
-
-test("reports upstream failure in aggregated health", async () => {
-        const { fetch } = recorder((url) => {
-                if (url.origin === RENDER_ORIGIN) throw new Error("offline");
-                return Response.json({ ok: true, worker_version_tag: "cf-tag" });
-        });
-        await withIngress(fetch, async (base) => {
-                const res = await fetchClient(`${base}/health`);
-                assert.equal(res.status, 503);
-                const body = await res.json() as any;
-                assert.equal(body.ok, false);
-                assert.equal(body.upstreams.render.health.status, 0);
         });
 });
 

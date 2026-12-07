@@ -26,6 +26,15 @@ const REQUIRED_CONTRACTS = [
   "browser_resource_path",
   "browser_admission_scope",
 ];
+const CANONICAL_ROLES = new Set([
+  "front-door",
+  "canonical-issuer-and-core-resource",
+  "gated-browser-resource-and-compatibility",
+  "divergent-staging",
+  "legacy-duplicate",
+  "ingress-only",
+]);
+const CANONICAL_ISSUER = "https://x.aetherica.workers.dev";
 
 function fail(errors, message) {
   errors.push(message);
@@ -85,6 +94,39 @@ export async function validateManifest(manifest, options = {}) {
       fail(errors, "core and browser resources must be distinct OAuth audiences");
     }
   }
+  const canonical = manifest.canonical;
+  if (!canonical || typeof canonical !== "object" || Array.isArray(canonical)) {
+    fail(errors, "canonical is required");
+  } else {
+    if (canonical.oauth_issuer !== CANONICAL_ISSUER) {
+      fail(errors, `canonical.oauth_issuer must be ${CANONICAL_ISSUER}`);
+    }
+    if (typeof canonical.core_resource !== "string" || canonical.core_resource !== `${canonical.oauth_issuer}${contracts?.core_resource_path ?? "/mcp"}`) {
+      fail(errors, "canonical.core_resource must be the canonical issuer plus the core resource path");
+    }
+    const browser = canonical.browser_mcp;
+    if (!browser || typeof browser !== "object" || Array.isArray(browser)) {
+      fail(errors, "canonical.browser_mcp is required");
+    } else {
+      if (browser.status !== "gated" && browser.status !== "canonical") {
+        fail(errors, "canonical.browser_mcp.status must be gated or canonical");
+      }
+      if (typeof browser.canonical !== "boolean") fail(errors, "canonical.browser_mcp.canonical must be a boolean");
+      if (typeof browser.issuer !== "string" || !browser.issuer.startsWith("https://")) {
+        fail(errors, "canonical.browser_mcp.issuer must be an HTTPS origin");
+      }
+      if (typeof browser.resource !== "string" || browser.resource !== `${browser.issuer}${contracts?.browser_resource_path ?? "/browser-mcp"}`) {
+        fail(errors, "canonical.browser_mcp.resource must be its issuer plus the browser resource path");
+      }
+      if (browser.status === "gated") {
+        if (browser.canonical !== false) fail(errors, "a gated Browser MCP resource must set canonical=false");
+        if (browser.issuer === canonical.oauth_issuer) fail(errors, "a gated Browser MCP resource must not reuse the canonical issuer");
+      }
+      if (browser.status === "canonical" && browser.canonical !== true) {
+        fail(errors, "a canonical Browser MCP resource must set canonical=true");
+      }
+    }
+  }
   const providers = manifest.providers;
   if (!Array.isArray(providers) || providers.length === 0) {
     fail(errors, "providers must be a non-empty array");
@@ -107,6 +149,16 @@ export async function validateManifest(manifest, options = {}) {
     byId.set(id, provider);
     if (typeof provider.display_name !== "string" || !provider.display_name.trim()) fail(errors, `${id}: display_name is required`);
     if (!ROLES.has(provider.role)) fail(errors, `${id}: unknown role ${JSON.stringify(provider.role)}`);
+    if (!CANONICAL_ROLES.has(provider.canonical_role)) fail(errors, `${id}: unknown canonical_role ${JSON.stringify(provider.canonical_role)}`);
+    if (typeof provider.release_identity !== "string" || !provider.release_identity.trim()) fail(errors, `${id}: release_identity is required`);
+    if (provider.oauth_issuer !== null && typeof provider.oauth_issuer !== "string") fail(errors, `${id}: oauth_issuer must be a string or null`);
+    if (typeof provider.oauth_issuer === "string") {
+      let issuer;
+      try { issuer = new URL(provider.oauth_issuer); } catch { issuer = null; }
+      if (!issuer || issuer.protocol !== "https:" || issuer.pathname !== "/" || issuer.search || issuer.hash || issuer.username || issuer.password) {
+        fail(errors, `${id}: oauth_issuer must be an HTTPS origin`);
+      }
+    }
     if (typeof provider.runtime !== "string" || !provider.runtime.trim()) fail(errors, `${id}: runtime is required`);
     if (typeof provider.source_branch !== "string" || !provider.source_branch.trim()) fail(errors, `${id}: source_branch is required`);
     if (typeof provider.deploy_mode !== "string" || !provider.deploy_mode.trim()) fail(errors, `${id}: deploy_mode is required`);
@@ -154,23 +206,54 @@ export async function validateManifest(manifest, options = {}) {
   const legacy = byId.get("render-browser-mcp-legacy");
   const vercel = byId.get("vercel-project");
   if (!cloudflare) fail(errors, "cloudflare-core provider is required");
-  else if (cloudflare.browser_mcp !== false || (cloudflare.resources ?? []).includes(contracts?.browser_resource_path)) {
-    fail(errors, "cloudflare-core must not expose the Browser MCP resource");
+  else {
+    if (cloudflare.browser_mcp !== false || (cloudflare.resources ?? []).includes(contracts?.browser_resource_path)) {
+      fail(errors, "cloudflare-core must not expose the Browser MCP resource");
+    }
+    if (cloudflare.canonical_role !== "canonical-issuer-and-core-resource") fail(errors, "cloudflare-core must be the canonical issuer and core resource");
+    if (cloudflare.oauth_issuer !== canonical?.oauth_issuer) fail(errors, "cloudflare-core oauth_issuer must equal canonical.oauth_issuer");
+    if (cloudflare.endpoint !== canonical?.oauth_issuer) fail(errors, "cloudflare-core endpoint must equal canonical.oauth_issuer");
   }
   if (!frontDoor) fail(errors, "cloudflare-front-door provider is required");
+  else {
+    if (frontDoor.canonical_role !== "front-door") fail(errors, "cloudflare-front-door canonical_role must be front-door");
+    if (frontDoor.oauth_issuer !== canonical?.oauth_issuer) fail(errors, "cloudflare-front-door oauth_issuer must equal canonical.oauth_issuer");
+  }
   if (!render) fail(errors, "render-runtime provider is required");
-  else if (render.browser_mcp !== true) fail(errors, "render-runtime must declare the Browser MCP resource");
+  else {
+    if (render.browser_mcp !== true) fail(errors, "render-runtime must declare the Browser MCP resource");
+    if (render.canonical_role !== "gated-browser-resource-and-compatibility") fail(errors, "render-runtime must be the gated Browser MCP resource");
+    if (render.browser_mcp_gated !== true) fail(errors, "render-runtime must mark Browser MCP as gated");
+    if (render.browser_mcp_canonical !== false) fail(errors, "render-runtime Browser MCP must not claim to be canonical");
+    if (render.oauth_issuer !== canonical?.browser_mcp?.issuer) fail(errors, "render-runtime oauth_issuer must equal canonical.browser_mcp.issuer");
+    if (render.oauth_issuer === canonical?.oauth_issuer) fail(errors, "render-runtime must not reuse the canonical issuer for a gated resource");
+    if (render.endpoint !== render.oauth_issuer) fail(errors, "render-runtime endpoint must equal its OAuth issuer origin");
+  }
   if (!staging) fail(errors, "render-staging provider is required");
   else if (staging.source_branch === "main") fail(errors, "render-staging must not claim to track main");
   if (!legacy) fail(errors, "render-browser-mcp-legacy provider is required");
   if (!vercel) fail(errors, "vercel-project provider is required");
   else {
     if (vercel.role !== "ingress-proxy") fail(errors, "vercel-project role must be ingress-proxy");
+    if (vercel.canonical_role !== "ingress-only") fail(errors, "vercel-project canonical_role must be ingress-only");
+    if (vercel.oauth_issuer !== null) fail(errors, "vercel-project must not claim an OAuth issuer");
     if (vercel.http_mcp !== false) fail(errors, "vercel-project must not claim an HTTP MCP runtime");
     if (vercel.endpoint !== null) fail(errors, "vercel-project must not claim a public HTTP MCP endpoint");
     if (vercel.entrypoint !== "browser/server.ts") fail(errors, "vercel-project stdio entrypoint must remain browser/server.ts");
     if (vercel.ingress_entrypoint !== "browser/api/ingress.ts") fail(errors, "vercel-project ingress entrypoint must be browser/api/ingress.ts");
     if (vercel.root_directory !== "browser") fail(errors, "vercel-project root_directory must remain browser");
+    if (vercel.ingress_canonical_issuer !== canonical?.oauth_issuer) fail(errors, "vercel-project ingress_canonical_issuer must equal canonical.oauth_issuer");
+    if (vercel.ingress_browser_mcp_gated !== true) fail(errors, "vercel-project must mark its Browser MCP ingress as gated");
+    const routes = vercel.ingress_routes && typeof vercel.ingress_routes === "object" ? vercel.ingress_routes : {};
+    const expectedRoutes = {
+      "/mcp": canonical?.oauth_issuer,
+      "/.well-known/oauth-protected-resource/mcp": canonical?.oauth_issuer,
+      "/browser-mcp": canonical?.browser_mcp?.issuer,
+      "/.well-known/oauth-protected-resource/browser-mcp": canonical?.browser_mcp?.issuer,
+    };
+    for (const [path, expected] of Object.entries(expectedRoutes)) {
+      if (routes[path] !== expected) fail(errors, `vercel-project ingress_routes[${path}] must be ${expected}`);
+    }
   }
   for (const provider of providers) {
     if (provider.source_branch !== "main" && provider.id !== "render-staging") {
@@ -217,16 +300,31 @@ function endpointFor(provider, path) {
 }
 
 async function checkProvider(provider, options) {
+  if (options.skip) {
+    return {
+      id: provider.id,
+      display_name: provider.display_name,
+      role: provider.role,
+      canonical_role: provider.canonical_role,
+      endpoint: provider.endpoint,
+      status: "skipped",
+      reason: "excluded by --skip-provider (the free staging host must not be woken)",
+      identity: null,
+      errors: [],
+    };
+  }
   if (provider.live_check !== true) {
     return {
       id: provider.id,
       display_name: provider.display_name,
       role: provider.role,
+      canonical_role: provider.canonical_role,
       endpoint: provider.endpoint,
       status: "not_checked",
       reason: provider.id === "vercel-project"
         ? "ingress proxy is not an HTTP MCP runtime; it forwards to upstream issuers and claims no independent endpoint"
         : "no public endpoint is recorded in the manifest; service identity only",
+      identity: null,
       errors: [],
     };
   }
@@ -301,9 +399,17 @@ async function checkProvider(provider, options) {
     id: provider.id,
     display_name: provider.display_name,
     role: provider.role,
+    canonical_role: provider.canonical_role,
     endpoint: provider.endpoint,
     status: errors.length ? "error" : versionMatch === false ? "drift" : "ok",
     health,
+    identity: {
+      release_identity: provider.release_identity,
+      tag: versionTag,
+      health_ok: health?.ok === true,
+      version_ok: Boolean(version && typeof version === "object"),
+      matches_expected: versionMatch,
+    },
     version: version ? {
       server: version.server ?? null,
       engine_protocol: version.engine_protocol ?? null,
@@ -323,21 +429,57 @@ async function checkProvider(provider, options) {
   };
 }
 
+export function summarizeIdentity(providers, expectedSha) {
+  const expectedTag = expectedSha ? expectedSha.slice(0, 12) : null;
+  const live = providers.filter((provider) => provider.identity !== null);
+  const tags = Object.fromEntries(live.map((provider) => [provider.id, provider.identity.tag]));
+  const present = live.map((provider) => provider.identity.tag).filter((tag) => typeof tag === "string" && tag.length > 0);
+  const uniqueTags = [...new Set(present)];
+  const unhealthy = live.filter((provider) => provider.identity.health_ok !== true).map((provider) => provider.id);
+  const missingTag = live.filter((provider) => typeof provider.identity.tag !== "string" || !provider.identity.tag).map((provider) => provider.id);
+  const mismatched = expectedTag
+    ? live.filter((provider) => provider.identity.tag !== expectedTag).map((provider) => provider.id)
+    : [];
+  // A green /health is not synchronization. Every probed host must be healthy, expose a release
+  // tag, expose the same tag as every other probed host, and match the expected commit when given.
+  const synchronized = live.length > 0
+    && unhealthy.length === 0
+    && missingTag.length === 0
+    && uniqueTags.length === 1
+    && (expectedTag === null || mismatched.length === 0);
+  return {
+    expected_sha: expectedSha,
+    expected_tag: expectedTag,
+    synchronized,
+    scope: live.map((provider) => provider.id),
+    tags,
+    unique_tags: uniqueTags,
+    unhealthy,
+    missing_tag: missingTag,
+    mismatched,
+  };
+}
+
 /** Probe every live provider; failures are recorded per provider instead of aborting the report. */
 export async function checkLive(manifest, options = {}) {
+  const skipProviders = new Set(options.skipProviders ?? []);
   const providers = [];
   for (const provider of manifest.providers) {
     providers.push(await checkProvider(provider, {
       contracts: manifest.contracts,
       expectedSha: options.expectedSha ?? null,
       timeoutMs: options.timeoutMs ?? 15_000,
+      skip: skipProviders.has(provider.id),
     }));
   }
   return {
     generated_at: new Date().toISOString(),
     source_of_truth: manifest.source_of_truth,
     contracts: manifest.contracts,
+    canonical: manifest.canonical,
     expected_sha: options.expectedSha ?? null,
+    skipped_providers: [...skipProviders],
+    identity: summarizeIdentity(providers, options.expectedSha ?? null),
     providers,
   };
 }
@@ -356,6 +498,23 @@ export function renderSummary(report) {
   lines.push(`Generated: ${report.generated_at}`);
   lines.push("");
   lines.push(`Expected commit: \`${report.expected_sha ?? "not supplied"}\``);
+  lines.push("");
+  const identity = report.identity ?? { synchronized: false, scope: [], tags: {}, unhealthy: [], missing_tag: [], mismatched: [] };
+  lines.push(`Release identity synchronized: **${identity.synchronized ? "yes" : "no"}**`);
+  lines.push("");
+  lines.push(`Identity scope: ${identity.scope.length ? identity.scope.map((id) => `\`${id}\``).join(", ") : "none"}`);
+  if (identity.unique_tags?.length) lines.push(`Observed tags: ${identity.unique_tags.map((tag) => `\`${tag}\``).join(", ")}`);
+  if (identity.unhealthy?.length) lines.push(`Unhealthy in scope: ${identity.unhealthy.map((id) => `\`${id}\``).join(", ")}`);
+  if (identity.missing_tag?.length) lines.push(`Missing release tag: ${identity.missing_tag.map((id) => `\`${id}\``).join(", ")}`);
+  if (identity.mismatched?.length) lines.push(`Not on the expected commit: ${identity.mismatched.map((id) => `\`${id}\``).join(", ")}`);
+  lines.push("");
+  lines.push("| Provider | Release identity | Tag | Health | Matches expected |");
+  lines.push("|---|---|---|---|---|");
+  for (const id of identity.scope) {
+    const provider = report.providers.find((candidate) => candidate.id === id);
+    const tag = identity.tags?.[id] ?? null;
+    lines.push(`| ${cell(id)} | ${cell(provider?.identity?.release_identity)} | ${cell(tag)} | ${cell(provider?.identity?.health_ok)} | ${cell(provider?.identity?.matches_expected)} |`);
+  }
   lines.push("");
   lines.push("| Provider | Role | Endpoint | Health | Version tag | Match | Resources | Browser metadata | Status |");
   lines.push("|---|---|---|---|---|---|---|---|---|");
@@ -391,6 +550,12 @@ export function renderSummary(report) {
     lines.push("## Not checked");
     for (const provider of notChecked) lines.push(`- \`${provider.id}\`: ${provider.reason}`);
   }
+  const skipped = report.providers.filter((provider) => provider.status === "skipped");
+  if (skipped.length) {
+    lines.push("");
+    lines.push("## Skipped");
+    for (const provider of skipped) lines.push(`- \`${provider.id}\`: ${provider.reason}`);
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -404,6 +569,8 @@ function parseArgs(argv) {
     json: false,
     repoRoot: process.cwd(),
     timeoutMs: 15_000,
+    skipProviders: [],
+    includeStaging: false,
   };
   const takeValue = (argvArray, index, inline, name) => {
     if (inline !== undefined) return [inline, index];
@@ -437,6 +604,13 @@ function parseArgs(argv) {
       }
       case "--strict": options.strict = true; break;
       case "--json": options.json = true; break;
+      case "--include-staging": options.includeStaging = true; break;
+      case "--skip-provider": {
+        const [value, next] = takeValue(argv, index, inline, name);
+        options.skipProviders.push(...value.split(",").map((entry) => entry.trim()).filter(Boolean));
+        index = next;
+        break;
+      }
       case "--repo-root": {
         const [value, next] = takeValue(argv, index, inline, name);
         options.repoRoot = value;
@@ -451,7 +625,7 @@ function parseArgs(argv) {
       }
       case "--help":
       case "-h":
-        console.log("Usage: verify-release-manifest.mjs [--manifest PATH] [--live] [--expected-sha SHA] [--summary PATH] [--strict] [--json] [--repo-root PATH] [--timeout-ms N]");
+        console.log("Usage: verify-release-manifest.mjs [--manifest PATH] [--live] [--expected-sha SHA] [--summary PATH] [--strict] [--json] [--skip-provider ID] [--include-staging] [--repo-root PATH] [--timeout-ms N]");
         process.exit(0);
         break;
       default:
@@ -464,6 +638,7 @@ function parseArgs(argv) {
   if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1_000 || options.timeoutMs > 120_000) {
     throw new Error("--timeout-ms must be an integer from 1000 to 120000");
   }
+  if (options.includeStaging) options.skipProviders = options.skipProviders.filter((id) => id !== "render-runtime");
   return options;
 }
 
@@ -492,16 +667,27 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+  const knownIds = new Set(manifest.providers.map((provider) => provider.id));
+  const unknownSkips = options.skipProviders.filter((id) => !knownIds.has(id));
+  if (unknownSkips.length) {
+    console.error(`Unknown --skip-provider value(s): ${unknownSkips.join(", ")}`);
+    process.exitCode = 2;
+    return;
+  }
   if (!options.live) {
     console.log(`Release manifest valid: ${manifest.providers.length} providers, schema ${manifest.schema_version}.`);
     return;
   }
-  const report = await checkLive(manifest, { expectedSha: options.expectedSha, timeoutMs: options.timeoutMs });
+  const report = await checkLive(manifest, {
+    expectedSha: options.expectedSha,
+    timeoutMs: options.timeoutMs,
+    skipProviders: options.skipProviders,
+  });
   const summary = renderSummary(report);
   if (options.summary) await writeFile(options.summary, summary);
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else console.log(summary);
-  if (options.strict && report.providers.some((provider) => provider.status === "error" || provider.status === "drift")) {
+  if (options.strict && (report.providers.some((provider) => provider.status === "error" || provider.status === "drift") || report.identity.synchronized !== true)) {
     process.exitCode = 1;
   }
 }

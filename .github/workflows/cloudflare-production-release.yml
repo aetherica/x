@@ -47,11 +47,22 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
+      - name: Check shared storage binding
+        env:
+          HYPERDRIVE_ID: ${{ secrets.HYPERDRIVE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HYPERDRIVE_ID:-}" ] && grep -q '00000000-0000-0000-0000-000000000000' deploy/cloudflare-ts/wrangler.jsonc; then
+            echo "::error::HYPERDRIVE_ID is required: the committed HYPERDRIVE binding is still a placeholder. Activate rigorx_cf_worker, create a caching-disabled Hyperdrive configuration, and add the HYPERDRIVE_ID secret. See docs/infra/shared-oauth-storage-runbook.md."
+            exit 1
+          fi
+          echo "Shared storage binding: configured (value redacted)"
       - name: Deploy core Worker first
         working-directory: deploy/cloudflare-ts
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HYPERDRIVE_ID: ${{ secrets.HYPERDRIVE_ID }}
           WORKERS_CI_BRANCH: main
           WORKERS_CI_COMMIT_SHA: ${{ github.sha }}
         run: |

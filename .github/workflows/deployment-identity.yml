@@ -1,0 +1,49 @@
+name: Deployment identity
+# Read-only reconciliation: every probed host must be healthy AND report the same 12-character
+# commit tag as the exact main SHA. Green /health alone is not synchronization.
+on:
+  workflow_dispatch:
+    inputs:
+      include_staging:
+        description: "Also probe the gated Render Browser MCP host (wakes the free service)"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    - cron: "23 6 * * *"
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: deployment-identity
+  cancel-in-progress: false
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+      - name: Verify manifest and live release identity
+        run: |
+          set -euo pipefail
+          args=(--manifest deploy/release-manifest.json --live --strict --expected-sha "$GITHUB_SHA" --summary "$GITHUB_STEP_SUMMARY")
+          # Scheduled runs never wake the free Render service. Manual runs may opt in.
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.include_staging }}" != "true" ]; then
+            args+=(--skip-provider render-runtime)
+          fi
+          node deploy/scripts/verify-release-manifest.mjs "${args[@]}"
+      - name: Raise issue on drift
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title Deployment identity drift" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "Existing open identity drift issue: #$existing"
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Identity check still failing in run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Expected $GITHUB_SHA; see the step summary for the observed tags. Do not put secrets in this issue."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Deployment identity drift ${{ github.run_id }}" --body "This issue was created by the repository's automated deployment identity check. A deployed component is healthy but is not on the expected main commit, or the manifest/identity contract is invalid. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} and the run's step summary. Do not put secrets in this issue."
+          fi

@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"test": "node --no-warnings --experimental-strip-types --test test/*.test.ts",
+		"test": "node --no-warnings --experimental-strip-types --test test/*.test.ts test/*.test.mjs",
 		"typecheck": "tsc -p .",
 		"deploy": "node scripts/deploy.mjs"
 	},
