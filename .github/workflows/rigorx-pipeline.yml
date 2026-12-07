@@ -90,6 +90,7 @@ jobs:
 
   cloudflare-worker-ts:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       # Shared by every step in this job, including mutation_test.py's internal npm test runs.
       PG_TEST_URL: postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
@@ -225,17 +226,32 @@ jobs:
           docker logs aeth-br 2>&1 | grep '"phase":"complete"'
 
       - name: "Portable Node runtime: container with PostgreSQL storage (explicit migration, fail-closed start, health, 401, clean stop)"
+        timeout-minutes: 3
         run: |
+          set -eu
           DB=postgres://postgres:ci-local-only@127.0.0.1:5432/postgres
           RUN="docker run --rm --network host -e NODE_ENV=development -e DATABASE_SSL=disable -e DATABASE_URL=$DB"
           # Before migrating, the server must refuse to start (exit 78).
-          set +e; $RUN -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci; code=$?; set -e
+          set +e
+          timeout 20s $RUN -e PORT=8793 -e PUBLIC_ORIGIN=http://127.0.0.1:8793 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
+          code=$?
+          set -e
           test "$code" = 78
-          $RUN aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
+          # A stalled DB connection or migration must fail quickly and leave actionable logs.
+          timeout 30s $RUN aetherica-node:ci node --import ./deploy/node/register.mjs --experimental-strip-types --disable-warning=ExperimentalWarning deploy/node/migrate.ts
           docker run -d --name aeth-pg --network host -e NODE_ENV=development -e DATABASE_SSL=disable -e DATABASE_URL=$DB -e PORT=8792 -e PUBLIC_ORIGIN=http://127.0.0.1:8792 -e STORAGE=postgres -e OWNER_KEY_SECRET=ci-owner-key-secret-0123456789abcdefghij -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci-not-a-secret aetherica-node:ci
-          for i in $(seq 60); do curl -fsS http://127.0.0.1:8792/health >/dev/null && break; sleep 0.5; done
-          curl -fsS http://127.0.0.1:8792/health
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8792/mcp -H 'content-type: application/json' -d '{}')" = 401
-          docker logs aeth-pg 2>&1 | grep '"storage":{"kind":"postgres"'
-          docker stop -t 15 aeth-pg
+          ready=0
+          for i in $(seq 60); do
+            if curl --max-time 2 -fsS http://127.0.0.1:8792/health >/dev/null; then ready=1; break; fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            docker logs aeth-pg 2>&1 || true
+            pg_isready -h 127.0.0.1 -p 5432 -U postgres || true
+            exit 1
+          fi
+          curl --max-time 5 -fsS http://127.0.0.1:8792/health
+          test "$(curl --max-time 5 -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8792/mcp -H 'content-type: application/json' -d '{}')" = 401
+          docker logs aeth-pg 2>&1 | grep '"storage":{"kind":"postgres"}'
+          timeout 20s docker stop -t 15 aeth-pg
           test "$(docker inspect aeth-pg --format '{{.State.ExitCode}}')" = 0
