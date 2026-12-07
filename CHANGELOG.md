@@ -28,6 +28,7 @@ This project is in pre-release development. Entries summarize notable changes; t
 - Independence groups: on multi-author platforms (X, GitHub, YouTube, LinkedIn, Medium …) the origin is the account, not the whole platform, so two different people are no longer counted as one source.
 
 ### Fixed
+- Google and GitHub sign-in on the Cloudflare Worker: the provider token exchange, the OIDC signing-key fetch and the GitHub profile fetch now use `redirect: "manual"` and reject a redirect themselves. `redirect: "error"` throws in workerd ("Invalid redirect value") unless the `fetch_redirect_error` compatibility flag is set, so every Google and GitHub sign-in on `x.aetherica.workers.dev` failed at the token exchange before any request reached the provider. Reproduced under `wrangler dev` with the production compatibility flags; the same code path is unchanged for the Node runtime, where `"error"` is supported.
 - OIDC sign-in: Google/OpenAI ID tokens are verified with RS256 against fixed provider JWKS endpoints before claims are trusted; provider fetches use redirect rejection, bounded JWKS reads and timeouts.
 - Account registry: serialize identity linking/unlinking and enforce conditional writes so concurrent requests cannot create duplicate provider links or remove the last sign-in method.
 - Scheduled monitoring: probe production only; waking free staging and running the quota/database guard now require explicit manual opt-in.

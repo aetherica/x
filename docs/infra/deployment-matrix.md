@@ -159,6 +159,32 @@ The read-only `.github/workflows/deployment-identity.yml` workflow runs the stri
 schedule (canonical Cloudflare only) and on manual dispatch with optional `include_staging`. It
 opens or updates one issue on drift. It does not deploy anything.
 
+## Sign-in failure of 2026-12-07 (fixed in source, not deployed)
+
+The Plugin's `rigorx` server declares `https://x.aetherica.workers.dev/mcp`, so ChatGPT's OAuth
+discovery uses the canonical Cloudflare issuer; the separate `browser` server uses the Render
+issuer. Every Google and GitHub sign-in on the Cloudflare issuer failed at the provider token
+exchange: `providers.ts` fetched the token endpoint with `redirect: "error"`, which workerd rejects
+("Invalid redirect value, must be one of \"follow\" or \"manual\"") unless the
+`fetch_redirect_error` compatibility flag is set. The request never left the Worker, so the same
+failure applied to both providers and no account was ever created (the shared
+`rigorx_private.accounts`/`identities` tables are empty). The Node runtime accepts `"error"`, which
+is why Render reached Google (`400 invalid_grant` for a forged code).
+
+Fixed by fetching fixed provider endpoints with `redirect: "manual"` and rejecting a 3xx/opaque
+redirect in code. Verified under `wrangler dev` with the production compatibility flags: before,
+the callback logged `Invalid redirect value`; after, the same forged code produced
+`Google token exchange failed (401 invalid_client ...)`. The fix is not live on Cloudflare until a
+production release is possible; Render redeploys `main` automatically.
+
+Provider-console state checked read-only: Google accepts both
+`https://x.aetherica.workers.dev/oauth/google/callback` and
+`https://x-8xah.onrender.com/oauth/google/callback` for the configured client (a deliberately wrong
+`redirect_uri` is refused immediately, so acceptance proves registration). The GitHub OAuth app
+(`client_id` `Ov23li…`) has one authorization callback URL; it cannot serve both hosts, and GitHub
+validates it only after sign-in, so the registered value is not observable from outside. The Render
+service has no `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, so it offers Google sign-in only.
+
 ## Remaining blockers
 
 - **Cloudflare release is blocked on shared storage configuration.** The committed `HYPERDRIVE`

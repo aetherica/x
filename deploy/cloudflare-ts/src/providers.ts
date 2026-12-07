@@ -111,6 +111,17 @@ const JWKS_MAX_BYTES = 256 * 1024;
 const JWKS_TIMEOUT_MS = 5_000;
 const TOKEN_TIMEOUT_MS = 10_000;
 
+/**
+ * Fetch a fixed provider endpoint, treating any redirect as an error. `redirect: "error"` throws in
+ * workerd unless the `fetch_redirect_error` compatibility flag is set ("Invalid redirect value"), so
+ * use `manual` and reject the response here instead.
+ */
+async function fetchEndpoint(fetcher: typeof fetch, url: string, init: RequestInit, failure: string): Promise<Response> {
+	const response = await fetcher(url, { ...init, redirect: "manual" });
+	if ((response.type as string) === "opaqueredirect" || (response.status >= 300 && response.status < 400)) throw new Error(failure);
+	return response;
+}
+
 /** Reads a response body, refusing to buffer more than `maxBytes`. */
 async function readCapped(response: Response, maxBytes: number): Promise<string> {
 	if (!response.body) return "";
@@ -156,12 +167,11 @@ function parseMaxAge(value: string | null): number {
 async function loadJwks(url: string, fetcher: typeof fetch, nowSeconds: number, force = false): Promise<CachedJwks> {
 	const cached = JWKS_CACHE.get(url);
 	if (!force && cached && cached.expiresAt > nowSeconds) return cached;
-	const response = await fetcher(url, {
+	const response = await fetchEndpoint(fetcher, url, {
 		method: "GET",
 		headers: { Accept: "application/json" },
-		redirect: "error",
 		signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
-	});
+	}, "Provider signing keys could not be loaded");
 	if (!response.ok) throw new Error("Provider signing keys could not be loaded");
 	const declared = response.headers.get("content-length");
 	if (declared && Number(declared) > JWKS_MAX_BYTES) throw new Error("Provider signing keys response is too large");
@@ -231,11 +241,10 @@ export async function exchangeCode(
 	});
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
 	if (spec.clientAuth === "basic") headers.Authorization = `Basic ${btoa(`${encodeURIComponent(creds.clientId)}:${encodeURIComponent(creds.clientSecret)}`)}`;
-	const response = await fetcher(spec.tokenUrl, {
+	const response = await fetchEndpoint(fetcher, spec.tokenUrl, {
 		method: "POST", headers, body,
-		redirect: "error",
 		signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
-	});
+	}, `${spec.label} token exchange failed (provider redirected)`);
 	const tokens = (await response.json().catch(() => ({}))) as { id_token?: string; access_token?: string; error?: string; error_description?: string };
 	if (!response.ok || tokens.error) throw new Error(`${spec.label} token exchange failed (${response.status}${tokens.error ? ` ${tokens.error}` : ""}${typeof tokens.error_description === "string" ? `: ${tokens.error_description.slice(0, 120)}` : ""})`);
 	if (spec.oidc) {
@@ -247,11 +256,10 @@ export async function exchangeCode(
 		return { provider: id, subject: sub };
 	}
 	if (!tokens.access_token) throw new Error(`${spec.label} returned no access token`);
-	const user = await fetcher("https://api.github.com/user", {
+	const user = await fetchEndpoint(fetcher, "https://api.github.com/user", {
 		headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/vnd.github+json", "User-Agent": "Aetherica", "X-GitHub-Api-Version": "2022-11-28" },
-		redirect: "error",
 		signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
-	});
+	}, "GitHub user lookup was redirected");
 	const profile = (await user.json().catch(() => ({}))) as { id?: unknown };
 	if (!user.ok || typeof profile.id !== "number" || !Number.isSafeInteger(profile.id) || profile.id <= 0) throw new Error(`GitHub user lookup failed (${user.status})`);
 	return { provider: id, subject: String(profile.id) };

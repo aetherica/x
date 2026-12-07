@@ -155,6 +155,22 @@ try {
 		assert.equal(cb.status, 400); // unknown or replayed approval state
 		assert.equal((await fetch(`${base}/approve/not-an-id`, { redirect: "manual" })).status, 404);
 	});
+	await check("provider callback reaches the token exchange on this runtime (no workerd redirect error)", async () => {
+		// A forged code must fail at the provider, not in fetch(): workerd throws
+		// "Invalid redirect value" for redirect:"error" unless fetch_redirect_error is set,
+		// which used to break every Google and GitHub sign-in before the request was sent.
+		const start = await fetch(`${base}/account?with=google`, { redirect: "manual" });
+		assert.equal(start.status, 302);
+		const location = new URL(start.headers.get("location"));
+		assert.equal(location.origin + location.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+		const state = location.searchParams.get("state");
+		const cookie = (start.headers.getSetCookie?.() ?? [start.headers.get("set-cookie") ?? ""]).map((c) => c.split(";")[0]).join("; ");
+		const cb = await fetch(`${base}/oauth/google/callback?code=forged-code&state=${encodeURIComponent(state)}`, { headers: { cookie }, redirect: "manual" });
+		assert.equal(cb.status, 400);
+		const page = await cb.text();
+		assert.match(page, /Sign-in rejected/);
+		assert.doesNotMatch(page, /Invalid redirect value/);
+	});
 	await check("token endpoint rejects a forged authorization code", async () => {
 		const r = await fetch(`${base}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
 			body: new URLSearchParams({ grant_type: "authorization_code", code: "forged", redirect_uri: "http://127.0.0.1:9999/cb", client_id: "x", code_verifier: "v" }) });

@@ -150,10 +150,10 @@ test("ChatGPT sign-in: client_secret_basic, JWKS signature and OIDC claims are v
 	assert.equal(first.calls[0]!.url, tokenUrl);
 	assert.equal((first.calls[0]!.init!.headers as Record<string, string>).Authorization, "Basic " + btoa("app_1:sec"));
 	assert.equal((first.calls[0]!.init!.body as URLSearchParams).get("client_secret"), null);
-	assert.equal(first.calls[0]!.init!.redirect, "error");
+	assert.equal(first.calls[0]!.init!.redirect, "manual"); // workerd rejects "error" without fetch_redirect_error
 	assert.ok(first.calls[0]!.init!.signal instanceof AbortSignal);
 	assert.equal(first.calls[1]!.url, jwksUrl);
-	assert.equal(first.calls[1]!.init!.redirect, "error");
+	assert.equal(first.calls[1]!.init!.redirect, "manual");
 	assert.ok(first.calls[1]!.init!.signal instanceof AbortSignal);
 
 	const wrongKey = await crypto.subtle.generateKey(
@@ -197,7 +197,7 @@ test("GitHub sign-in: numeric user ID from /user, nothing else", async () => {
 	const calls: string[] = [];
 	const fake = (user: unknown, status = 200) => (async (url: string | URL | Request, init?: RequestInit) => {
 		calls.push(String(url));
-		assert.equal(init!.redirect, "error");
+		assert.equal(init!.redirect, "manual");
 		assert.ok(init!.signal instanceof AbortSignal);
 		if (String(url).includes("access_token")) {
 			assert.equal((init!.body as URLSearchParams).get("client_secret"), "sec");
@@ -212,6 +212,44 @@ test("GitHub sign-in: numeric user ID from /user, nothing else", async () => {
 	await assert.rejects(exchangeCode(env, "github", { origin: "https://x", code: "c", verifier: "v" }, fake({ message: "Bad credentials" }, 401)), /lookup failed/);
 	const denied = (async () => Response.json({ error: "bad_verification_code" })) as unknown as typeof fetch;
 	await assert.rejects(exchangeCode(env, "github", { origin: "https://x", code: "c", verifier: "v" }, denied), /bad_verification_code/);
+});
+
+// Regression: workerd throws "Invalid redirect value" for redirect:"error" unless the
+// fetch_redirect_error compatibility flag is set, which failed every Google and GitHub sign-in
+// before the token request was even sent. Provider endpoints are fetched with redirect:"manual"
+// and a redirect is rejected instead of followed.
+test("a redirected provider endpoint fails the sign-in instead of being followed", async () => {
+	const env = { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "sec", GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "sec" };
+	const seen: Array<string | undefined> = [];
+	const redirecting = (async (url: string | URL | Request, init?: RequestInit) => {
+		seen.push(init?.redirect);
+		return new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/token" } });
+	}) as unknown as typeof fetch;
+	for (const provider of ["google", "github"] as const) {
+		await assert.rejects(
+			exchangeCode(env, provider, { origin: "https://x.example", code: "c", verifier: "v", nonce: "n" }, redirecting, 1_800_000_000),
+			/token exchange failed \(provider redirected\)/,
+			provider,
+		);
+	}
+	assert.deepEqual(seen, ["manual", "manual"]);
+
+	// A browser-style opaque redirect is refused the same way.
+	const opaque = (async () => ({ type: "opaqueredirect", status: 0, ok: false, headers: new Headers(), body: null }) as unknown as Response) as typeof fetch;
+	await assert.rejects(exchangeCode(env, "github", { origin: "https://x.example", code: "c", verifier: "v" }, opaque, 1_800_000_000), /provider redirected/);
+});
+
+test("a redirected signing-key endpoint fails the sign-in", async () => {
+	const env = { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "sec" };
+	const calls: string[] = [];
+	const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+		calls.push(String(url));
+		assert.equal(init?.redirect, "manual");
+		if (String(url).includes("token")) return Response.json({ id_token: "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsiLCJ0eXAiOiJKV1QifQ.e30.c2ln" });
+		return new Response(null, { status: 307, headers: { Location: "https://elsewhere.example/jwks" } });
+	}) as unknown as typeof fetch;
+	await assert.rejects(exchangeCode(env, "google", { origin: "https://x.example", code: "c", verifier: "v", nonce: "n" }, fetcher, 1_800_000_000), /signing keys could not be loaded/);
+	assert.deepEqual(calls, ["https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/certs"]);
 });
 
 test("pages: one button per enabled sign-in method, a chooser, and sign-in methods on the account page", () => {
