@@ -105,5 +105,8 @@ jobs:
             code="$(curl -sS --max-time 30 -o /tmp/response -w '%{http_code}' "$BASE$path")"
             echo "$path => $code"; test "$code" -ge 200 && test "$code" -lt 400
           done
+          tag="$(curl -sS --max-time 30 "$BASE/version" | jq -r '.worker_version_tag')"
+          echo "Deployed version tag: $tag (expected ${GITHUB_SHA:0:12})"
+          test "$tag" = "${GITHUB_SHA:0:12}"
           code="$(curl -sS --max-time 30 -o /tmp/mcp -w '%{http_code}' -X POST "$BASE/mcp" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}')"
           echo "Unauthenticated MCP request => $code (401 expected)"; test "$code" = "401"
