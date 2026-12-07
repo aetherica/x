@@ -285,6 +285,6 @@ jobs:
           fi
           curl --max-time 5 -fsS http://127.0.0.1:8792/health
           test "$(curl --max-time 5 -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8792/mcp -H 'content-type: application/json' -d '{}')" = 401
-          docker logs aeth-pg 2>&1 | grep '"storage":{"kind":"postgres"}'
+          docker logs aeth-pg 2>&1 | grep -F '"storage":{"kind":"postgres"'
           timeout -k 5s 20s docker stop -t 15 aeth-pg
           test "$(docker inspect aeth-pg --format '{{.State.ExitCode}}')" = 0
