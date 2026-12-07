@@ -38,44 +38,78 @@ database is unavailable, the Worker fails closed (`503`) instead of creating a s
 
 ## Database role and grants
 
-Use the **same role Render uses** (the schema owner). That role owns the tables and therefore
-bypasses the row-level security policies that the migration enables.
+The Worker uses the dedicated role `rigorx_cf_worker`, already created in the Supabase project.
+Its current state is:
 
-If you must create a separate Worker role, grant only what the adapter needs:
+- `NOLOGIN` until the operator sets a password and enables login.
+- `BYPASSRLS`, because the schema enables RLS with no policies and this role is not the table owner.
+- `CONNECTION LIMIT 10`.
+- Grants only on `rigorx_private.kv`, `rigorx_private.accounts` and `rigorx_private.identities`;
+  no ownership and no grants on other schemas or tables.
+
+Verify the role without printing a password:
 
 ```sql
-GRANT USAGE ON SCHEMA rigorx_private TO rigorx_worker;
-GRANT SELECT, INSERT, UPDATE, DELETE
-  ON rigorx_private.kv, rigorx_private.accounts, rigorx_private.identities
-  TO rigorx_worker;
--- The migration enables RLS with no policies. A non-owner role must be able to bypass RLS,
--- or it must own the tables. Prefer making the role the table owner.
-ALTER TABLE rigorx_private.kv OWNER TO rigorx_worker;
-ALTER TABLE rigorx_private.accounts OWNER TO rigorx_worker;
-ALTER TABLE rigorx_private.identities OWNER TO rigorx_worker;
+SELECT rolname, rolcanlogin, rolbypassrls, rolconnlimit
+  FROM pg_roles
+ WHERE rolname = 'rigorx_cf_worker';
+-- Expected: rolcanlogin = false until activation, rolbypassrls = true, rolconnlimit = 10
 ```
 
-Do **not** grant access to Supabase's `anon`, `authenticated` or `service_role` roles. The
-migrations revoke them, the schema is private, and RLS has no policies.
+The operator activates it in Supabase (never in this repository) with a password held only in the
+secret manager:
 
-Use the session pooler on port `5432`. The transaction pooler on port `6543` is not supported:
-the adapter needs session state for multi-statement transactions and advisory locks.
+```sql
+ALTER ROLE rigorx_cf_worker LOGIN PASSWORD '<operator-set-password>';
+```
+
+The role's grants are intentionally limited to the shared auth tables:
+
+```sql
+GRANT USAGE ON SCHEMA rigorx_private TO rigorx_cf_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON rigorx_private.kv, rigorx_private.accounts, rigorx_private.identities
+  TO rigorx_cf_worker;
+```
+
+Do **not** make `rigorx_cf_worker` a table owner, grant it DDL, or grant access to Supabase's
+`anon`, `authenticated` or `service_role` roles. Migrations run separately as the schema owner.
+Do not reuse the Render role for the Worker.
+
+Use the Supabase **session pooler** with this exact format (the password is operator-supplied and
+must never be committed):
+
+```text
+postgres://rigorx_cf_worker.jlobzwneufhzgpdszsau:<operator-set-password>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres
+```
+
+- Host: `aws-1-ap-southeast-1.pooler.supabase.com`
+- Port: `5432` (session pooler)
+- Database: `postgres`
+- User: `rigorx_cf_worker.jlobzwneufhzgpdszsau`
+
+The transaction pooler on port `6543` is not supported: the adapter needs session state for
+multi-statement transactions and advisory locks. Keep the application pool at or below the role's
+10-connection limit.
 
 ## Hyperdrive binding (cache disabled)
 
 Create a Hyperdrive configuration for the same database with query caching **disabled**. OAuth
 grants and tokens are read-after-write data; Hyperdrive does not invalidate cached reads on write,
-so caching them is unsafe.
+so caching them is unsafe. The Hyperdrive configuration ID is still **pending operator credential
+activation**: the role is `NOLOGIN` until the operator sets its password, so no configuration can
+connect yet.
 
 ```sh
 cd deploy/cloudflare-ts
 npx wrangler hyperdrive create rigorx-shared-oauth \
-  --connection-string="postgres://postgres.jlobzwneufhzgpdszsau:<password>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+  --connection-string="postgres://rigorx_cf_worker.jlobzwneufhzgpdszsau:<operator-set-password>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres" \
   --caching-disabled
 ```
 
 Copy the returned configuration id into `wrangler.jsonc`, replacing the placeholder
-`00000000-0000-0000-0000-000000000000` in the `HYPERDRIVE` binding. Then confirm caching is off:
+`00000000-0000-0000-0000-000000000000` in the `HYPERDRIVE` binding. Do not deploy with the
+placeholder or before the operator has activated the role. Then confirm caching is off:
 
 ```sh
 npx wrangler hyperdrive get <configuration-id>
