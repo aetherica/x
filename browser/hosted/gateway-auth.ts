@@ -89,7 +89,10 @@ export async function verifyBrowserGatewayAssertion(
     const header = decodeObject(encodedHeader);
     if (header.alg !== "HS256" || header.typ !== "JWT") return null;
     const key = await hmacKey(secret, ["verify"]);
-    const verified = await crypto.subtle.verify("HMAC", key, fromBase64Url(encodedSignature), encoder.encode(encodedHeader + "." + encodedPayload));
+    const signatureBytes = fromBase64Url(encodedSignature);
+    const signatureBuffer = new ArrayBuffer(signatureBytes.byteLength);
+    new Uint8Array(signatureBuffer).set(signatureBytes);
+    const verified = await crypto.subtle.verify("HMAC", key, signatureBuffer, encoder.encode(encodedHeader + "." + encodedPayload));
     if (!verified) return null;
     const claims = decodeObject(encodedPayload);
     const ownerId = claims.sub;
