@@ -109,6 +109,27 @@ test("passes protected-resource metadata through unchanged", async () => {
         });
 });
 
+test("does not forward a stale content-encoding for a body fetch already decoded", async () => {
+        const metadata = JSON.stringify({ resource: `${CLOUDFLARE_ORIGIN}/mcp` });
+        const { fetch, calls } = recorder(() => new Response(metadata, {
+                status: 200,
+                headers: {
+                        "content-type": "application/json",
+                        "content-encoding": "zstd",
+                        "content-length": String(Buffer.byteLength(metadata) + 40),
+                },
+        }));
+        await withIngress(fetch, async (base) => {
+                const res = await fetchClient(`${base}/.well-known/oauth-protected-resource/mcp`);
+                assert.equal(res.status, 200);
+                assert.equal(res.headers.get("content-encoding"), null);
+                assert.equal(res.headers.get("content-length"), null);
+                assert.equal(await res.text(), metadata);
+                const forwarded = new Headers(calls[0]?.init?.headers);
+                assert.equal(forwarded.get("accept-encoding"), "identity");
+        });
+});
+
 test("rejects arbitrary paths and absolute-form targets without calling an upstream", async () => {
         const { fetch, calls } = recorder(() => new Response("should not be called", { status: 200 }));
         await withIngress(fetch, async (base, port) => {

@@ -1,9 +1,9 @@
 # Vercel ingress runbook
 
-Status: implemented in source, read-only verification only. No Vercel deployment or provider
-configuration is claimed by this document. GitHub `aetherica/x` `main` remains the sole source of
-truth, Cloudflare remains the front door and canonical RIGOR-X issuer, and Render remains the
-gated Browser MCP runtime.
+Status: implemented in source and deployed as a read-only ingress. The production alias
+`https://x-eight-pi.vercel.app` was verified on 2026-12-08 against `main` commit `304884e`.
+GitHub `aetherica/x` `main` remains the sole source of truth, Cloudflare remains the front door
+and canonical RIGOR-X issuer, and Render remains the gated Browser MCP runtime.
 
 ## Role and boundaries
 
@@ -51,8 +51,10 @@ Not enabled by Vercel:
 
 1. In Vercel, keep the project root directory at `browser/` and keep framework preset disabled
    (`"framework": null` in `browser/vercel.json`).
-2. Keep Deployment Protection / Vercel Authentication enabled. Do not make the deployment public
-   just to simplify verification.
+2. Keep Deployment Protection / Vercel Authentication enabled for preview deployments. Do not
+   make preview deployments public just to simplify verification. Vercel's standard protection
+   applies to preview URLs, not to the production alias; see "Deployment domain and SSO" below
+   before treating the production alias as an end-user entry point.
 3. Set `AETHERICA_INGRESS_PROBE_RENDER=false` in the Vercel project environment unless you accept
    that `/health` and `/version` will wake the free Render service. The default is already off.
 4. For automated verification of a protected deployment, create **Protection Bypass for
@@ -117,23 +119,40 @@ printed.
 
 These are observations, not deployment claims:
 
-- Render `https://x-8xah.onrender.com`: `/health` and `/version` returned HTTP 200 with tag
-  `3cd608756b64`, matching the current `main` commit `3cd6087`.
+- Vercel `https://x-eight-pi.vercel.app` (production alias, project `x`, commit `304884e`):
+  `/health` and `/version` returned HTTP 200 from an unauthenticated client. The body reported
+  `role: vercel-ingress`, `commit_sha: 304884e...`, `synchronized_runtime: false` and
+  `identity.synchronized: false`. No custom domain is attached.
 - Cloudflare `https://x.aetherica.workers.dev`: `/health` and `/version` returned HTTP 200 with tag
-  `ad13c01c41d9`. It is healthy but behind current `main`.
-- Vercel `https://x-lk6yxij5r-adrenalinaaurelia-7691.vercel.app` (GitHub deployment
-  `8386472397`, commit `3cd608756b64`): the deployment reports success, but `/health` and
-  `/version` return HTTP 401 `Protected by Vercel Authentication`. The older
-  `https://x-bwuw38u1o-adrenalinaaurelia-7691.vercel.app` returns HTTP 302 to the same protection.
-  The ingress is therefore **not verified live** from an unauthenticated client. An owner bypass
-  secret or a custom domain with an approved access policy is required before the verifier can
-  report a live ingress identity.
+  `ad13c01c41d9`. It is healthy but six commits behind `main` and predates the Browser gateway
+  code, so the canonical `/mcp` connector does not advertise Browser tools yet.
+- Render `https://x-8xah.onrender.com`: `/health` and `/version` returned HTTP 200 with tag
+  `304884e052c7`, matching `main`. Browser metadata returned HTTP 200 with resource
+  `https://x-8xah.onrender.com/browser-mcp`, and an unauthenticated `POST /browser-mcp` returned
+  HTTP 401 with a `resource_metadata` challenge.
+- A stale `content-encoding` header was observed on proxied metadata responses: the ingress fetch
+  decoded the upstream body but copied the upstream encoding, so a Node/undici client failed with
+  `zstd: Unknown frame descriptor`. The ingress now requests `accept-encoding: identity` and
+  drops `content-encoding`/`content-length` from proxied responses. Re-run the verifier after the
+  Vercel redeploy to confirm the live result.
+
+## Deployment domain and SSO
+
+Vercel's standard Deployment Protection covers preview deployments; the production alias
+`x-eight-pi.vercel.app` is reachable without Vercel Authentication. That public alias is what makes
+an unauthenticated end-user entry point possible, and it exposes no data by itself: `/mcp` and
+`/browser-mcp` return the upstream OAuth 401 challenge, and `/health`/`/version` are read-only
+identity reports. To require authentication on the production host, attach a custom domain and
+enable Vercel Authentication or an access policy for it; that is an owner DNS and auth decision.
+Do not disable preview protection to make a probe green. If the owner instead enables protection
+for all deployments, automated verification must supply `VERCEL_AUTOMATION_BYPASS_SECRET`.
 
 ## Remaining limitations and owner actions
 
-- **Vercel SSO blocks automated checks.** Either provide `VERCEL_AUTOMATION_BYPASS_SECRET` to the
-  verifier or verify through an authenticated Vercel session. Do not disable SSO merely to make a
-  probe green.
+- **Preview SSO blocks automated checks.** Preview deployments require Vercel Authentication.
+  Either provide `VERCEL_AUTOMATION_BYPASS_SECRET` to the verifier or verify through an
+  authenticated Vercel session. Do not disable SSO merely to make a probe green. The production
+  alias is public by Vercel's standard policy; see "Deployment domain and SSO".
 - **OAuth discovery still targets the upstream issuers.** Protected-resource metadata served
   through Vercel names the Cloudflare or Render origin, not the Vercel host. Clients must follow
   that metadata and authorize directly with the upstream issuer. A Vercel host cannot become the
@@ -146,8 +165,13 @@ These are observations, not deployment claims:
   controls and its single-process session store. Vercel only proxies `/browser-mcp`.
 - **Activation is separate.** Browser tools stay unadvertised until the same
   `BROWSER_GATEWAY_SECRET` is installed on Render and Cloudflare. Vercel neither holds nor checks
-  that secret.
+  that secret. The deployed Cloudflare Worker is also behind `main` and does not yet contain the
+  Browser gateway code, so a Cloudflare production deploy is required before the canonical `/mcp`
+  connector can advertise Browser tools at all.
 - **Render is woken by browser probes.** The default verifier scope is canonical-only. Use
   `--include-browser` only when you accept waking the free service.
 - **A READY Vercel build is not evidence of a working proxy.** Only the verifier result, or an
   equivalent authenticated check, is evidence.
+- **The Vercel build type-checks production sources only.** `browser/package.json` runs
+  `tsc -p tsconfig.json`; that config excludes `*.test.ts`. `tsconfig.test.json` adds the tests
+  and is run by the Browser Core workflow, not by the Vercel build.

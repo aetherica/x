@@ -41,6 +41,10 @@ const HOP_BY_HOP = new Set([
         "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
         "transfer-encoding", "upgrade", "host", "cookie", "set-cookie", "forwarded", "via",
 ]);
+// fetch decodes a compressed upstream body before we stream it on. Copying the upstream
+// content-encoding would make a downstream client decode plain bytes again (for example
+// "zstd: Unknown frame descriptor"), and content-length would describe the compressed size.
+const DECODED_RESPONSE_HEADERS = new Set(["content-encoding", "content-length"]);
 const HEALTH_PATHS = new Set(["/health", "/version"]);
 
 export interface IngressOptions {
@@ -72,12 +76,16 @@ function upstreamHeaders(req: IncomingMessage): Headers {
                 if (Array.isArray(value)) for (const item of value) headers.append(name, item);
                 else headers.set(name, value);
         }
+        // Ask for an uncompressed body so the proxy never has to re-frame one. The response
+        // header filter below still covers upstreams that ignore this request.
+        headers.set("accept-encoding", "identity");
         return headers;
 }
 
 function copyResponseHeaders(res: ServerResponse, upstream: Response): void {
         upstream.headers.forEach((value, name) => {
-                if (HOP_BY_HOP.has(name.toLowerCase())) return;
+                const lower = name.toLowerCase();
+                if (HOP_BY_HOP.has(lower) || DECODED_RESPONSE_HEADERS.has(lower)) return;
                 res.setHeader(name, value);
         });
 }
