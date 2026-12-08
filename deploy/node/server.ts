@@ -32,6 +32,7 @@ import { createTorFetch } from "./tor-fetch.ts";
 import { pgAccountsDb, sqliteAccountsDb } from "./accounts-db.ts";
 import { storageErrorHint } from "./pg-config.ts";
 import type { SqlDatabase } from "../cloudflare-ts/src/accounts.ts";
+import { BROWSER_GATEWAY_PATH, BrowserGatewayReplayGuard, verifyBrowserGatewayAssertion } from "../../browser/hosted/gateway-auth.ts";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../cloudflare-ts/public/", import.meta.url));
 /** The paths the Worker's asset layer serves before the application (wrangler.jsonc run_worker_first). */
@@ -163,6 +164,7 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 		...(browserMcpHandler ? { browserMcp: browserMcpHandler } : {}),
 		...(deps.overlayFetcher ?? config.torSocksUrl ? { overlayFetcher: deps.overlayFetcher ?? createTorFetch(config.torSocksUrl!) } : {}),
 	};
+	const browserGatewayReplay = new BrowserGatewayReplayGuard();
 	const app = createApp<NodeEnv>(platform);
 	// ACCOUNTS_DB: the account registry (identities, linking, terms acceptance), as the D1 binding on Cloudflare.
 	const env = { ...config.appVars, OAUTH_KV: kv, ACCOUNTS_DB: accounts } as unknown as NodeEnv;
@@ -183,6 +185,66 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 			return;
 		}
 		const url = new URL(req.url, config.origin);
+		if (url.pathname === BROWSER_GATEWAY_PATH) {
+			const send = (status: number, message: string) => {
+				res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+				res.end(JSON.stringify({ error: message }));
+			};
+			if (url.search || req.method !== "POST") {
+				send(url.search ? 404 : 405, url.search ? "not_found" : "method_not_allowed");
+				return;
+			}
+			const transport = browserTransport;
+			if (!config.browserGatewaySecret || !transport) {
+				send(503, "browser_gateway_unavailable");
+				return;
+			}
+			const rawBody = await readBody(req, 1_048_576);
+			if (rawBody === "too_large") {
+				send(413, "request_too_large");
+				return;
+			}
+			const authorization = req.headers.authorization;
+			const match = typeof authorization === "string" ? /^Bearer ([A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)$/.exec(authorization) : null;
+			if (!match) {
+				send(401, "unauthorized");
+				return;
+			}
+			const bodyText = rawBody.toString("utf8");
+			const claims = await verifyBrowserGatewayAssertion(config.browserGatewaySecret, match[1]!, bodyText);
+			if (!claims) {
+				send(401, "unauthorized");
+				return;
+			}
+			let rpc: unknown;
+			try { rpc = JSON.parse(bodyText); } catch {
+				send(400, "invalid_json");
+				return;
+			}
+			if (!rpc || typeof rpc !== "object" || Array.isArray(rpc)) {
+				send(400, "invalid_request");
+				return;
+			}
+			const envelope = rpc as { jsonrpc?: unknown; method?: unknown; params?: unknown };
+			const params = envelope.params && typeof envelope.params === "object" && !Array.isArray(envelope.params)
+				? envelope.params as Record<string, unknown> : {};
+			if (envelope.jsonrpc !== "2.0" || envelope.method !== "tools/call" || params.name !== claims.tool) {
+				send(400, "assertion_request_mismatch");
+				return;
+			}
+			if (!browserGatewayReplay.consume(claims.jti, claims.expiresAt)) {
+				send(401, "replayed_or_expired_assertion");
+				return;
+			}
+			const browserRequest = new Request(`${config.origin}/browser-mcp`, {
+				method: "POST",
+				headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+				body: bodyText,
+			});
+			const browserResponse = await transport.fetchAuthenticated(browserRequest, claims.ownerId, claims.scopes);
+			await writeResponse(res, browserResponse);
+			return;
+		}
 		if (draining && url.pathname === "/health") {
 			res.writeHead(503, { "content-type": "application/json", "cache-control": "no-store", connection: "close" }).end(JSON.stringify({ ok: false, draining: true }));
 			return;

@@ -15,6 +15,7 @@
 import { EngineError, IDEMPOTENT_OPERATIONS } from "./engine.ts";
 import { MCP_APP_MIME, VERIFY_CARD_HTML, VERIFY_CARD_URI } from "./ui-verify.ts";
 import type { Json, JsonObject } from "./pipeline.ts";
+import { BROWSER_TOOLS } from "../../../browser/hosted/tool-definitions.ts";
 
 export const SERVER_VERSION = "0.4.1";
 /** Handshake-era versions (initialize). */
@@ -71,6 +72,7 @@ export interface EngineBackend {
 	checkSource(ownerId: string, args: JsonObject): Promise<JsonObject>;
 	/** rigorx_verify_claim: fetch one source now and confirm it contains a passage; stores nothing. */
 	verifyClaim?(ownerId: string, args: JsonObject): Promise<JsonObject>;
+	browserCall?(ownerId: string, tool: string, args: JsonObject): Promise<JsonObject>;
 }
 
 type Hint = "read" | "additive" | "destructive";
@@ -258,8 +260,12 @@ export async function handleMessage(message: unknown, backend: EngineBackend, ow
 		}
 		case "ping":
 			return rpcResult(m.id, {});
-		case "tools/list":
-			return rpcResult(m.id, { tools: toolList() });
+		case "tools/list": {
+			const browserTools = backend.browserCall
+				? BROWSER_TOOLS.map(({ securitySchemes: _scopes, ...tool }) => tool as unknown as Json)
+				: [];
+			return rpcResult(m.id, { tools: [...toolList(), ...browserTools] });
+		}
 		case "resources/list":
 			return rpcResult(m.id, { resources: RESOURCES });
 		case "resources/templates/list":
@@ -270,9 +276,22 @@ export async function handleMessage(message: unknown, backend: EngineBackend, ow
 		}
 		case "tools/call": {
 			const name = params.name;
+			const browserTool = BROWSER_TOOLS.find((candidate) => candidate.name === name);
 			const tool = TOOLS.find((t) => t.name === name);
-			if (!tool) return rpcError(m.id, -32602, `Unknown tool: ${JSON.stringify(name)}`);
+			if (!tool && !browserTool) return rpcError(m.id, -32602, `Unknown tool: ${JSON.stringify(name)}`);
 			const args = (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {}) as JsonObject;
+			if (browserTool) {
+				const missingBrowser = (browserTool.inputSchema.required ?? []).filter((key) => args[key] === undefined || args[key] === null);
+				if (missingBrowser.length) return rpcResult(m.id, toolError(`INVALID_REQUEST: missing required arguments: ${missingBrowser.join(", ")}`));
+				if (!owner) return rpcResult(m.id, toolError("AUTH_REQUIRED: sign in to use this tool"));
+				if (!backend.browserCall) return rpcResult(m.id, toolError("NOT_AVAILABLE: the Browser gateway is not configured on this host."));
+				try {
+					return rpcResult(m.id, await backend.browserCall(owner, browserTool.name, args));
+				} catch {
+					return rpcResult(m.id, toolError("Browser gateway request failed or the Browser runtime is unavailable."));
+				}
+			}
+			if (!tool) return rpcError(m.id, -32602, `Unknown tool: ${JSON.stringify(name)}`);
 			if (tool.name === "rigorx_verify" && (args.requirements === undefined || args.requirements === null) && args.criteria !== undefined) {
 				return rpcResult(m.id, toolError("INVALID_REQUEST: rigorx_verify takes requirements (engine protocol 2), not criteria: answer each requirement registered at CLASSIFY with {id, met, evidence_ids}. If your tool list still shows criteria, refresh the RIGOR-X connector."));
 			}

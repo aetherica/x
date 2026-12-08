@@ -21,6 +21,8 @@ import { createApp, type AppEnv } from "./app.ts";
 import { isSuspended } from "./index-helpers.ts";
 import { createWorkerPg, requireHyperdrive, type HyperdriveBinding, type WorkerPg } from "./pg-worker.ts";
 import { migrateLegacyOAuthKv, OAUTH_KV_MIGRATION_MARKER, type LegacyKv } from "./oauth-kv-migration.ts";
+import { callBrowserGateway } from "../../../browser/hosted/gateway-client.ts";
+import type { JsonObject } from "./text.ts";
 export { isSuspended };
 
 export interface Env extends AppEnv, LimitVars {
@@ -31,6 +33,7 @@ export interface Env extends AppEnv, LimitVars {
 	LEGACY_OAUTH_KV?: KVNamespace;
 	/** Worker version metadata (id, tag = commit SHA prefix set at deploy, timestamp). */
 	CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
+	BROWSER_GATEWAY_SECRET?: string;
 	[key: string]: unknown;
 }
 
@@ -83,6 +86,8 @@ const app = createApp<Env>({
 	callOwner: (env, key, ownerId, operation, payloadJson) => env.OWNER_RUNS.get(env.OWNER_RUNS.idFromName(key)).call(ownerId, operation, payloadJson),
 	version: (env) => env.CF_VERSION_METADATA,
 	fetcher: (input, init) => fetch(input, init),
+	browserGatewayEnabled: (env) => typeof env.BROWSER_GATEWAY_SECRET === "string" && new TextEncoder().encode(env.BROWSER_GATEWAY_SECRET).byteLength >= 32,
+	browserCall: async (env, ownerId, tool, args) => await callBrowserGateway(env.BROWSER_GATEWAY_SECRET ?? "", ownerId, tool, args as Record<string, unknown>) as unknown as JsonObject,
 });
 
 export default {

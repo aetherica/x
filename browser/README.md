@@ -44,6 +44,12 @@ and exact audience validation means a Cloudflare `/mcp` token is not valid for R
 `/browser-mcp`. Do not claim Render Browser MCP is synchronized until Cloudflare declares the
 canonical `/browser-mcp` resource and Render runs resource-only with that audience.
 
+## Unified @Aetherica MCP gateway
+
+The hosted Browser runtime can also be surfaced through the existing canonical RIGOR-X `/mcp` connector, preserving one `@Aetherica` App identity. The Cloudflare Worker publishes the same Browser schemas only after its `BROWSER_GATEWAY_SECRET` is configured. Calls are delegated to Render through a 20-second, body-bound HMAC assertion with a distinct gateway audience, one exact tool and operation scope, and one-time replay protection. The user's RIGOR-X OAuth bearer is never forwarded to Render or accepted by the Browser runtime.
+
+The gateway uses the same hosted Browser registry and owner-scoped sessions as the standalone `/browser-mcp` resource. The standalone resource retains its dedicated OAuth audience. Browser write, click and submit safeguards remain enforced by the registry and browser engine. Activation requires installing the same newly generated secret in the Render `x` service and Cloudflare `rigorx-mcp`; see [the gateway architecture and activation runbook](../engineering/ai-system/27-BROWSER-GATEWAY-UNIFIED-MCP.md). Until both hosts are configured, the canonical RIGOR-X tool list does not advertise Browser tools.
+
 ## Hosted runtime status
 
 The production Node runtime currently mounts the authenticated Browser MCP transport at `/browser-mcp`. Production activation uses Firefox ESR + GeckoDriver, the built-in managed egress proxy, one runtime replica, and one concurrent session per owner. The production health endpoint and Browser OAuth protected-resource metadata both return HTTP 200. It uses a dedicated resource audience and operation scopes; it must not accept or reuse RIGOR-X `/mcp` access tokens. The session store is single-process SQLite and requires exactly one runtime replica. On an ephemeral host, a restart invalidates active local Firefox sessions; browser sessions are transient and are not intended to survive a process restart.

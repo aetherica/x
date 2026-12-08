@@ -44,6 +44,8 @@ export interface Platform<Env extends AppEnv> {
 	fetcher: typeof fetch;
 	/** Authenticated Browser MCP handler; present only in an explicitly enabled Node runtime. */
 	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
+	browserGatewayEnabled?: (env: Env) => boolean;
+	browserCall?: (env: Env, owner: string, tool: string, args: JsonObject) => Promise<JsonObject>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }
@@ -106,6 +108,9 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
+			...(platform.browserCall && (!platform.browserGatewayEnabled || platform.browserGatewayEnabled(env))
+				? { browserCall: (ownerId: string, tool: string, args: JsonObject) => platform.browserCall!(env, ownerId, tool, args) }
+				: {}),
 		};
 	}
 

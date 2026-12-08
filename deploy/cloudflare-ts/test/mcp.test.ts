@@ -59,6 +59,26 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 	assert.deepEqual(tools.find((t) => t.name === "rigorx_profile")._meta, { "openai/profile": true });
 });
 
+test("the canonical MCP exposes Browser tools only when its authenticated gateway is wired", async () => {
+	const calls: Array<{ owner: string; tool: string; args: Record<string, unknown> }> = [];
+	const b: EngineBackend = {
+		...localBackend(),
+		browserCall: async (owner, tool, args) => {
+			calls.push({ owner, tool, args });
+			return { content: [{ type: "text", text: "page read" }], isError: false };
+		},
+	};
+	const listed = await handleMessage({ jsonrpc: "2.0", id: 30, method: "tools/list" }, b, "google:owner");
+	const browserTools = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("aetherica_browser_"));
+	assert.equal(browserTools.length, 10);
+	assert.equal(browserTools.some((tool) => tool.securitySchemes !== undefined), false);
+	const anonymous = await handleMessage(call(31, "aetherica_browser_create_session"), b, null);
+	assert.match((anonymous!.result as any).content[0].text, /^AUTH_REQUIRED/);
+	const result = await handleMessage(call(32, "aetherica_browser_read", { session_id: "12345678-1234-1234-1234-123456789012" }), b, "google:owner");
+	assert.equal((result!.result as any).content[0].text, "page read");
+	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: "12345678-1234-1234-1234-123456789012" } }]);
+});
+
 test("anonymous callers get stateless tools only; owners run the engine", async () => {
 	const b = localBackend();
 	const routed = await handleMessage(call(1, "rigorx_route", { task: "Debug this code" }), b, null);

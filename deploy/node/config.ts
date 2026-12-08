@@ -52,6 +52,7 @@ export interface NodeConfig {
 	torSocksUrl: string | null;
 	/** Hosted Browser MCP is opt-in and disabled on existing deployments. */
 	browserMcp: BrowserMcpSettings;
+	browserGatewaySecret: string | null;
 	warnings: string[];
 }
 
@@ -172,6 +173,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	if (enabled && !localFirefox && !proxyServer) {
 		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when the Hyperbrowser provider is enabled");
 	}
+	const browserGatewaySecret = env.BROWSER_GATEWAY_SECRET?.trim() || null;
+	if (browserGatewaySecret && new TextEncoder().encode(browserGatewaySecret).byteLength < 32) throw new ConfigError("BROWSER_GATEWAY_SECRET must contain at least 32 UTF-8 bytes");
 	const browserMcp: BrowserMcpSettings = {
 		enabled,
 		replicas,
@@ -196,7 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 			...(browserEgress ? { AETHERICA_BROWSER_PROVIDER_EGRESS: browserEgress } : {}),
 		},
 	};
-	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, warnings };
+	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, browserGatewaySecret, warnings };
 }
 
 function storageSettings(env: NodeJS.ProcessEnv, production: boolean, warnings: string[]): StorageSettings {
