@@ -465,8 +465,8 @@ test("L06: stale source-check receipts do not satisfy a freshness-bounded requir
 	// The seven-day default also applies when the requirement does not specify max_age_days.
 	const h2 = harness(() => now);
 	const r2 = toValidate(h2, "L06_HYPER_RIGOROUS", [req("R1")], { assumptions: [], as_of: "2026-12-09" });
-	recordSourceCheck(h2, r2.id, r2.ev[0], "https://source0.example0.org/doc", "2026-12-01T12:00:00.000Z");
-	recordSourceCheck(h2, r2.id, r2.ev[1], "https://source1.example1.org/doc", "2026-12-01T12:00:00.000Z");
+	recordSourceCheck(h2, r2.id, r2.ev[0]!, "https://source0.example0.org/doc", "2026-12-01T12:00:00.000Z");
+	recordSourceCheck(h2, r2.id, r2.ev[1]!, "https://source1.example1.org/doc", "2026-12-01T12:00:00.000Z");
 	const defaultStale = (r2.verify([{ id: "R1", met: true, evidence_ids: [r2.ev[0], r2.ev[1]] }]) as any).result;
 	assert.equal(check(defaultStale, "sources_checked").passed, false);
 });
