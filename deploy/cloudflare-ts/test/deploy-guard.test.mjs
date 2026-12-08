@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { PLACEHOLDER_HYPERDRIVE_ID, hyperdriveIdFromConfig, resolveHyperdriveConfig } from "../scripts/deploy.mjs";
 
-const REAL_ID = "11111111-2222-4333-8444-555555555555";
+// `wrangler hyperdrive create` returns 32 hex characters; the guard also keeps accepting UUID-shaped ids.
+const REAL_ID = "c43c4e7c879247dc8de024698c97a7ca";
+const LEGACY_UUID_ID = "11111111-2222-4333-8444-555555555555";
 const config = (id) => `{
   // comment
   "hyperdrive": [
@@ -29,15 +31,20 @@ test("reads the HYPERDRIVE id and refuses the committed placeholder", () => {
   withConfig(config(PLACEHOLDER_HYPERDRIVE_ID), (path) => {
     assert.throws(() => resolveHyperdriveConfig({ configPath: path, env: {} }), /placeholder id/);
   });
+  withConfig(config("0".repeat(32)), (path) => {
+    assert.throws(() => resolveHyperdriveConfig({ configPath: path, env: {} }), /placeholder id/);
+  });
 });
 
 test("uses a real committed id without writing a temporary config", () => {
-  withConfig(config(REAL_ID), (path) => {
-    const resolved = resolveHyperdriveConfig({ configPath: path, env: {} });
-    assert.equal(resolved.hyperdriveId, REAL_ID);
-    assert.equal(resolved.configPath, path);
-    assert.equal(resolved.temporary, false);
-  });
+  for (const id of [REAL_ID, LEGACY_UUID_ID]) {
+    withConfig(config(id), (path) => {
+      const resolved = resolveHyperdriveConfig({ configPath: path, env: {} });
+      assert.equal(resolved.hyperdriveId, id);
+      assert.equal(resolved.configPath, path);
+      assert.equal(resolved.temporary, false);
+    });
+  }
 });
 
 test("an operator HYPERDRIVE_ID replaces the placeholder only in a temporary config", () => {
@@ -56,6 +63,6 @@ test("an operator HYPERDRIVE_ID replaces the placeholder only in a temporary con
 
 test("a malformed operator HYPERDRIVE_ID is refused", () => {
   withConfig(config(PLACEHOLDER_HYPERDRIVE_ID), (path) => {
-    assert.throws(() => resolveHyperdriveConfig({ configPath: path, env: { HYPERDRIVE_ID: "not-a-uuid" } }), /must be the UUID/);
+    assert.throws(() => resolveHyperdriveConfig({ configPath: path, env: { HYPERDRIVE_ID: "not-a-hyperdrive-id" } }), /configuration id/);
   });
 });
