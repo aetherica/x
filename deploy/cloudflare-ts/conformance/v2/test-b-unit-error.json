@@ -116,7 +116,7 @@
         "run_id": "$run",
         "source_ref": "https://formulary.example.org/spitzer",
         "claim": "The formulary gives the Spitzer resistivity in ohm cm with T in eV",
-        "as_of": "2026-12-09"
+        "as_of": "2026-12-08"
       },
       "expect": {
         "ok": true
@@ -131,7 +131,7 @@
         "run_id": "$run",
         "source_ref": "https://textbook.example.net/plasma",
         "claim": "The textbook gives the same temperature scaling of the resistivity",
-        "as_of": "2026-12-09"
+        "as_of": "2026-12-08"
       },
       "expect": {
         "ok": true
@@ -160,7 +160,7 @@
             "title": "Primary formulary"
           },
           "injection_signals": [],
-          "checked_at": "2026-12-09T00:00:00.000Z",
+          "checked_at": "2026-12-08T00:00:00.000Z",
           "error": null
         }
       },
@@ -188,7 +188,7 @@
             "title": "Independent textbook"
           },
           "injection_signals": [],
-          "checked_at": "2026-12-09T00:00:00.000Z",
+          "checked_at": "2026-12-08T00:00:00.000Z",
           "error": null
         }
       },

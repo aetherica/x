@@ -223,7 +223,9 @@ function toValidate(h: ReturnType<typeof harness>, level: Level, requirements: u
 function recordSourceCheck(h: ReturnType<typeof harness>, runId: string, evidenceId: string, sourceRef: string, checkedAt = new Date().toISOString(), ok = true) {
 	return h.ok("record_source_check", { run_id: runId, evidence_id: evidenceId, check: {
 		ok, requested: sourceRef, resolved_url: sourceRef, final_url: sourceRef, redirects: [], status: ok ? 200 : 503,
-		content_type: "text/html", bytes: 512, truncated: false, sha256: "a".repeat(64), metadata: { title: "Source-check fixture" },
+		content_type: "text/html", bytes: 512, truncated: false,
+		sha256: (sourceRef.includes("source1.example1.org") ? "b" : sourceRef.includes("news.example0.org") ? "c" : "a").repeat(64),
+		metadata: { title: "Source-check fixture" },
 		injection_signals: [], checked_at: checkedAt, error: ok ? null : "fixture source unavailable",
 	} });
 }

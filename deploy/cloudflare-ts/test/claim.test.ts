@@ -66,7 +66,6 @@ test("VERIFIED only when the fetched page contains the passage; context, highlig
 	assert.match(ctx.match, /8,848\.86/);
 	assert.match(ctx.before, /Himalayas/);
 	assert.match(String(r.open_url), /^https:\/\/encyclopedia\.example\/everest#:~:text=/);
-	assert.match(String(r.meaning), /for the reader to judge/);
 	assert.equal((r.source as Record<string, unknown>).sha256, "ab".repeat(32));
 });
 

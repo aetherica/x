@@ -160,13 +160,16 @@ test("B2 an unrelated successful computation does not validate a numeric claim",
 	assert.equal(check(v, "numeric_claims_computed").passed, false);
 });
 
-test("B2 a computation whose checked value matches the claim validates it; a mismatching one does not", () => {
+test("B2 a matching computation passes the numeric subcheck; semantic support remains a separate L06 gate", () => {
 	const good = harness();
 	const r = toValidate(good, "L06_HYPER_RIGOROUS", {
 		extra: (rr) => [good.ok("compute", { run_id: rr.id, expression: "P * t", variables: { P: { value: 6, unit: "kW" }, t: { value: 7, unit: "1" } }, expect: { value: 42, unit: "kW", rel_tol: 1e-9 } }).evidence_id],
 		claims: (ev, extra) => [{ id: "C1", text: "The measured output is 42 kilowatts in total", status: "VERIFIED", evidence_ids: [ev[0], ev[1], extra[0]], requirement_ids: ["R1"], value: { status: "KNOWN", number: 42, unit: "kW" } }],
 	});
-	assert.equal((r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result.passed, true);
+	const goodResult = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	assert.equal(check(goodResult, "numeric_claims_computed").passed, true);
+	assert.equal(check(goodResult, "claim_support_not_independently_established").passed, false);
+	assert.equal(goodResult.passed, false); // arithmetic is correct, but no independent semantic-review receipt exists
 	const bad = harness();
 	const s = toValidate(bad, "L06_HYPER_RIGOROUS", {
 		extra: (rr) => [bad.ok("compute", { run_id: rr.id, expression: "6 [kW] * 7", expect: { value: 42, unit: "kW" } }).evidence_id],
