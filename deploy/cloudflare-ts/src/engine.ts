@@ -332,7 +332,7 @@ export class HostEngine {
 		run.verifications.push({
 			gate_version: GATE_VERSION, passed: result.passed, at: at.toISOString(), checks: result.checks,
 			answers: answers.map((a) => ({ id: a.id, met: a.met, evidence_ids: a.evidence_ids, items: a.items })) as unknown as JsonObject[],
-			levels: result.levels,
+			levels: result.levels, epistemic_boundary: result.epistemic_boundary,
 		});
 		if (result.passed) {
 			completeStage(run, `gate:${GATE_VERSION}:pass`, { unmet: result.unmet as unknown as Json });
@@ -347,7 +347,7 @@ export class HostEngine {
 			event(run, loop.action === "diversify" ? "LOOP_WARNING" : "LOOP_DETECTED", { kind: "validation", action: loop.action, repeats: loop.repeats, reason: loop.reason });
 		}
 		const view = this.save(l);
-		const out: JsonObject = { passed: result.passed, wording: result.passed ? "structurally verified" : "not verified", checks: result.checks, levels: result.levels, ...view };
+		const out: JsonObject = { passed: result.passed, wording: result.passed ? "structurally verified only; semantic support and real-world truth are not engine-verified" : "not verified", checks: result.checks, levels: result.levels, epistemic_boundary: result.epistemic_boundary, ...view };
 		if (!result.passed && loop.action !== "continue") {
 			out.loop = loopView(loop);
 			out.loop_guidance = loop.action === "stalled"
@@ -620,8 +620,13 @@ export class HostEngine {
 		const supporting = a.claims.filter((c) => SUPPORTING_STATUSES.has(c.status as never));
 		return {
 			run_id: run.run_id,
+			epistemic_boundary: [
+				"CORROBORATED means two current engine-checked independent origins are linked to the claim; it is not semantic entailment or real-world truth.",
+				"Claim statuses are supplied by the host/model and are not independently adjudicated by this engine.",
+			],
 			summary: {
 				sources: a.sources.length, independent_origins: a.groups.length, claims: a.claims.length,
+				claims_with_two_checked_origins: a.claims.filter((c) => c.cross_check === "CORROBORATED").length,
 				claims_corroborated: a.claims.filter((c) => c.cross_check === "CORROBORATED").length,
 				supporting_claims_single_origin: supporting.filter((c) => c.independent_origins === 1).length,
 				disputed: a.claims.filter((c) => c.cross_check === "DISPUTED" || c.cross_check === "UNDERMINED").length,
@@ -700,8 +705,9 @@ export class HostEngine {
 	 * run_validated is earned, not declared (audit finding B4): the memory text must be exactly the
 	 * text of a claim (provenance.claim_id) or of an evidence claim (provenance.evidence_id) of a run
 	 * whose last validation passed, and that claim or evidence must bear on a requirement the
-	 * validation accepted as met. The run stores only digests, so the binding is a SHA-256 match:
-	 * changing one character breaks it. Returns the provenance fields to store.
+	 * validation accepted as met. This is STRUCTURAL_ONLY, not a factual-truth verdict: carry the
+	 * original epistemic_boundary into memory provenance. The run stores only digests, so the binding
+	 * is a SHA-256 match: changing one character breaks it. Returns the provenance fields to store.
 	 */
 	private validatedAnchor(owner: string, provenance: JsonObject, body: string): JsonObject {
 		if (!provenance.run_id) throw invalid('trust "run_validated" needs provenance.run_id of a validated run and provenance.claim_id or provenance.evidence_id');
@@ -713,7 +719,13 @@ export class HostEngine {
 		const metCited = new Set(met.flatMap((a) => [...a.evidence_ids, ...a.items.flatMap((i) => i.evidence_ids)]));
 		const metIds = new Set(met.map((a) => a.id));
 		const sha = digest(body);
-		const anchor: JsonObject = { content_sha256: sha, gate_version: last.gate_version, validated_at: last.at };
+		const anchor: JsonObject = {
+			content_sha256: sha, gate_version: last.gate_version, validated_at: last.at,
+			verification_scope: "STRUCTURAL_ONLY",
+			epistemic_boundary: last.epistemic_boundary ?? [
+				"LEGACY_RUN_EPISTEMIC_BOUNDARY_MISSING: a passed historical gate establishes structural acceptance only, not semantic claim support or real-world truth.",
+			],
+		};
 		if (provenance.claim_id) {
 			const c = (run.ledger.evaluation?.claims ?? []).find((x) => x.id === provenance.claim_id);
 			if (!c) throw invalid(`provenance.claim_id ${String(provenance.claim_id)} is not a claim of run ${String(provenance.run_id)}`);
@@ -1122,7 +1134,7 @@ export class HostEngine {
 			actions_total: actions.length,
 			actions_unresolved: unresolvedActions(run.evidence),
 			verified: !!last && last.passed && run.stage_status.VALIDATE === "COMPLETED",
-			last_verification: last ? { gate_version: last.gate_version, passed: last.passed, checks: last.checks as unknown as Json[], levels: last.levels } : null,
+			last_verification: last ? { gate_version: last.gate_version, passed: last.passed, checks: last.checks as unknown as Json[], levels: last.levels, epistemic_boundary: last.epistemic_boundary ?? [] } : null,
 		};
 		if (active && run.current_stage === "DELIVER") view.requires = this.requiredDisclosures(run) as unknown as JsonObject;
 		if (!active && run.status !== "CANCELLED") {

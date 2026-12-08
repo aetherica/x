@@ -41,6 +41,8 @@ export interface Verification {
 	checks: JsonObject[];
 	answers: JsonObject[];
 	levels: Record<string, string>;
+	/** Explicit limits of what the deterministic gate has and has not established. */
+	epistemic_boundary?: string[];
 }
 
 export interface RunState {

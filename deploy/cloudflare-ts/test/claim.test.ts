@@ -58,6 +58,10 @@ test("VERIFIED only when the fetched page contains the passage; context, highlig
 	const r = decide(args("Its elevation of 8,848.86 m was most recently established in 2020"), check());
 	assert.equal(r.verdict, "VERIFIED");
 	assert.equal(r.code, "QUOTE_FOUND");
+	assert.equal(r.verification_scope, "EXACT_QUOTE_PRESENCE_ONLY");
+	assert.equal(r.semantic_support, "NOT_ASSESSED");
+	assert.equal(r.claim_truth, "NOT_ASSESSED");
+	assert.match(String(r.meaning), /does NOT assess/);
 	const ctx = r.context as { before: string; match: string; after: string };
 	assert.match(ctx.match, /8,848\.86/);
 	assert.match(ctx.before, /Himalayas/);

@@ -147,7 +147,7 @@ test("dark layer: without a Tor egress onion sources are NOT_CONNECTED; with one
 	const claim = (ids: string[]) => [{ id: "C1", text: { sha256: "a", chars: 30 }, status: "SUPPORTED" as const, evidence_ids: ids, requirement_ids: [], numeric: false, value: null }];
 	const dark = [ev("ev-1", "http://abcdefghijklmnop.onion/leak"), ev("ev-2", "https://example.com/claim", { source_domain: "conspiracy" })];
 	assert.equal(assessSources(dark, claim(["ev-1", "ev-2"]), []).claims[0]!.cross_check, "UNCORROBORATED_FRINGE");
-	assert.equal(assessSources([...dark, ev("ev-3", "https://www.reuters.com/world/x")], claim(["ev-1", "ev-2", "ev-3"]), []).claims[0]!.cross_check, "CORROBORATED");
+	assert.equal(assessSources([...dark, ev("ev-3", "https://www.reuters.com/world/x")], claim(["ev-1", "ev-2", "ev-3"]), []).claims[0]!.cross_check, "NOT_CHECKED");
 });
 
 test("deep layer: OpenAlex work record for a DOI or arXiv ID; an OpenAlex retraction fails the source", async () => {
@@ -164,7 +164,7 @@ test("deep layer: OpenAlex work record for a DOI or arXiv ID; an OpenAlex retrac
 	assert.equal(r.oa_url, "https://arxiv.org/pdf/2101.00001");
 	assert.equal(r.venue, "Journal X");
 	assert.equal(r.is_retracted, true);
-	const a = assessSources([ev("ev-1", "doi:10.1/x"), { ...ev("ev-2", "doi:10.1/x"), type: "SOURCE_CHECK", details: { checks_evidence: "ev-1", ok: true, openalex: r } as never }],
+	const a = assessSources([ev("ev-1", "doi:10.1/x"), { ...ev("ev-2", "doi:10.1/x"), type: "SOURCE_CHECK", verification: "ENGINE_VERIFIED", details: { checks_evidence: "ev-1", ok: true, checked_at: new Date().toISOString(), openalex: r } as never }],
 		[{ id: "C1", text: { sha256: "a", chars: 30 }, status: "SUPPORTED" as const, evidence_ids: ["ev-1"], requirement_ids: [], numeric: false, value: null }], []);
 	assert.equal(a.claims[0]!.cross_check, "UNDERMINED");
 	assert.equal((await openalexLookup("url:example.com/a", f)).error, "OpenAlex lookup needs a DOI or an arXiv ID");
@@ -220,17 +220,40 @@ test("claim cross-check (directive §6.4): six reports of one post are not six s
 	];
 	const a = assessSources(evidence, claims, [{ claim_ids: ["C1", "C2"], resolved: false, note: { sha256: "c", chars: 40 } }]);
 	const c1 = a.claims.find((c) => c.claim_id === "C1")!;
-	assert.equal(c1.independent_origins, 1);
+	assert.equal(c1.independent_origins, 0); // none of the seven records has a current engine check
 	assert.equal(c1.cross_check, "DISPUTED"); // the local witness contradicts it and the contradiction is open
-	assert.deepEqual(c1.origins, ["x:status:99"]);
-	assert.ok((c1.missing as string[]).some((m) => m.includes("second independent origin (all 7 sources trace to x:status:99)")));
+	assert.deepEqual(c1.origins, []);
+	assert.ok((c1.missing as string[]).includes("two checked independent origins"));
+	assert.ok((c1.missing as string[]).some((m) => m.includes("current successful engine-created source check")));
 	assert.deepEqual((c1.domains as string[]).sort(), ["DL01", "DL05", "DL07"]);
 	const archive = a.sources.find((s) => s.evidence_id === "ev-7")!;
 	assert.equal(archive.domain, "DL05");
 	assert.equal(archive.original_layer, "DL07"); // the archived post keeps the layer of its original
 	assert.ok(archive.archive);
-	assert.equal(archive.origin_group, "x:status:99");
+	assert.equal(archive.origin_group, null); // unchecked sources are not admitted to verified origin groups
 	assert.equal((archive.lifecycle as any).stage, "DISCOVERED");
+});
+
+test("claim cross-check counts only current checked origins and never calls them semantic proof", () => {
+	const checkedAt = new Date().toISOString();
+	const first = ev("src-1", "https://journal.publisher-one.com/article");
+	const second = ev("src-2", "https://research.institute-two.org/report");
+	const receipt = (id: string, ref: string, suffix: string): EvidenceRecord => ({
+		...ev(`check-${id}`, ref), type: "SOURCE_CHECK", verification: "ENGINE_VERIFIED",
+		details: { checks_evidence: id, ok: true, checked_at: checkedAt, sha256: suffix.repeat(64) } as never,
+	});
+	const evidence = [first, receipt("src-1", first.source_ref, "a"), second, receipt("src-2", second.source_ref, "b")];
+	const a = assessSources(evidence, [
+		{ id: "C1", text: { sha256: "a", chars: 30 }, status: "SUPPORTED" as const, evidence_ids: ["src-1", "src-2"], requirement_ids: [], numeric: false, value: null },
+	], []);
+	const claim = a.claims[0]!;
+	assert.equal(claim.cross_check, "CORROBORATED");
+	assert.equal(claim.independent_origins, 2);
+	assert.deepEqual(claim.checked_supporting_evidence, ["src-1", "src-2"]);
+	const row = a.sources.find((x) => x.evidence_id === "src-1")!;
+	assert.equal((row.lifecycle as any).stage, "CROSS_CHECKED");
+	assert.equal((row.lifecycle as any).verdict, "INSUFFICIENT");
+	assert.match(String((row.lifecycle as any).reason), /semantic support is not independently reviewed/);
 });
 
 test("DL11: conspiracy claims keep their status and need corroboration from outside DL04/DL11", () => {

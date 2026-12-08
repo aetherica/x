@@ -263,7 +263,10 @@ export function decide(a: ClaimArgs, c: SourceCheck): JsonObject {
 		title: c.metadata?.title ?? null, site_name: c.metadata?.site_name ?? null, author: c.metadata?.author ?? null,
 		published: c.metadata?.published ?? null, sha256: c.sha256, bytes: c.bytes, truncated: c.truncated, checked_at: c.checked_at,
 	};
-	const base: JsonObject = { claim: a.claim, quote: a.quote, source };
+	const base: JsonObject = {
+		claim: a.claim, quote: a.quote, source,
+		verification_scope: "EXACT_QUOTE_PRESENCE_ONLY", semantic_support: "NOT_ASSESSED", claim_truth: "NOT_ASSESSED",
+	};
 	const not = (reason: string, code: string, extra: JsonObject = {}): JsonObject => ({
 		verdict: "NOT_VERIFIED", code, reason, ...base, ...extra,
 		meaning: "Not verified: this check could not confirm that the source contains the passage. Do not present the claim as verified.",
@@ -314,7 +317,7 @@ export function decide(a: ClaimArgs, c: SourceCheck): JsonObject {
 	return {
 		verdict: "VERIFIED", code: "QUOTE_FOUND", ...base, context, injection_signals: [],
 		open_url: highlightUrl(c.final_url ?? a.url, match),
-		meaning: "Verified: this source, fetched just now, contains this passage word for word. Whether the passage supports the claim is for the reader to judge: show both.",
+		meaning: "Exact quote found: this source contains the passage word for word. This check does NOT assess whether the passage logically supports the claim or whether the claim is true.",
 	};
 }
 

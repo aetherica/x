@@ -8,11 +8,11 @@ import type { EvidenceRecord, RunState } from "./run.ts";
 import { UNKNOWN_VALUES, approvalProblems, dependencyProblems, type Claim, type Requirement } from "./ledger.ts";
 import { evidenceIds, ident, invalid, list, object, type Json, type JsonObject } from "./text.ts";
 import { ComputeError, dimString, parseUnit } from "./compute.ts";
-import { UNCORROBORATED_LAYERS, checkSummary, independenceGroups, latestChecks, sourceIdentity, type DomainId } from "./sources.ts";
+import { UNCORROBORATED_LAYERS, checkSummary, currentSourceCheck, independenceGroups, latestChecks, sourceIdentity, type DomainId } from "./sources.ts";
 
-/** 2.1.0 (2026-11-26 audit): claims linked by evidence, value-bound compute receipts, single-use approvals,
- * dependency integrity, canonical source independence, retraction and fringe-corroboration checks. */
-export const GATE_VERSION = "2.1.0";
+/** 2.2.0 (2026-12-09): current engine-created source checks, checked-only independence,
+ * explicit uncertainty gates and an honest semantic-review trust boundary. */
+export const GATE_VERSION = "2.2.0";
 export const ACTION = "HOST_REPORTED_ACTION";
 export const COMPUTE = "COMPUTE_RECEIPT";
 export const SOURCE_CHECK = "SOURCE_CHECK";
@@ -32,7 +32,7 @@ export const CLAIM_MATCH_TOL = 1e-9;
  * receipt must then be dimensionless and check the same number.
  */
 export function receiptSupportsClaim(claim: Claim, receipt: EvidenceRecord | undefined): boolean {
-	if (!receipt || receipt.type !== COMPUTE || receipt.details.ok !== true) return false;
+	if (!receipt || receipt.type !== COMPUTE || receipt.verification !== "ENGINE_VERIFIED" || receipt.details.ok !== true) return false;
 	const check = receipt.details.check as { passed?: unknown; expected_si?: unknown; expected_value?: unknown } | null | undefined;
 	if (!check || check.passed !== true || typeof check.expected_si !== "number") return false;
 	const v = claim.value;
@@ -85,6 +85,7 @@ export interface GateResult {
 	levels: Record<string, VerificationLevel>;
 	/** Requirements that are not met, including partial ones (to be disclosed at DELIVER). */
 	unmet: string[];
+	epistemic_boundary: string[];
 }
 
 export function runGate(run: RunState, answers: Answer[], at: Date): GateResult {
@@ -187,7 +188,7 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 	// 11. Engine receipts cited as support must not have failed (unit or check errors).
 	add("cited_receipts_ok", supported.flatMap((a) => [...allOf(a)].filter((id) => {
 		const e = evidence.get(id)!;
-		return (e.type === COMPUTE || e.type === SOURCE_CHECK) && e.details.ok !== true;
+		return (e.type === COMPUTE || e.type === SOURCE_CHECK) && (e.verification !== "ENGINE_VERIFIED" || e.details.ok !== true);
 	}).map((id) => `${a.id} cites ${id}, a ${evidence.get(id)!.type} that failed`)));
 
 	const claims = run.ledger.evaluation?.claims ?? [];
@@ -255,10 +256,42 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 	// sources.ts), and every numeric claim bearing on a met requirement cites a computation receipt
 	// that checked the claim's own value (B2).
 	if (rank >= 6) {
+		const sourceRecords = (a: Answer) => [...allOf(a)].map((id) => evidence.get(id)!).filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL);
+		// Every external input relied upon by a met L06 requirement needs a current engine-created
+		// retrieval receipt. A successful receipt proves retrieval, not semantic support or truth.
+		add("sources_checked", metAnswers.flatMap((a) => {
+			const r = byId.get(a.id)!;
+			return sourceRecords(a).filter((e) => currentSourceCheck(run.evidence, e.id, at, r.max_age_days) === null)
+				.map((e) => `${a.id}: ${e.id} has no current successful engine-created SOURCE_CHECK receipt`);
+		}));
 		add("independent_sources", metAnswers.map((a) => {
-			const records = [...allOf(a)].map((id) => evidence.get(id)!).filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL);
+			const r = byId.get(a.id)!;
+			const records = sourceRecords(a).filter((e) => currentSourceCheck(run.evidence, e.id, at, r.max_age_days) !== null);
 			const groups = independenceGroups(records.map((e) => sourceIdentity(e, sourceChecks.get(e.id))));
-			return groups.length < 2 ? `${a.id} cites fewer than two independent sources (${groups.length} independent group${groups.length === 1 ? "" : "s"}: ${groups.map((g) => g.key).join("; ") || "none"})` : null;
+			return groups.length < 2 ? `${a.id} cites fewer than two checked independent sources (${groups.length} independent group${groups.length === 1 ? "" : "s"}: ${groups.map((g) => g.key).join("; ") || "none"})` : null;
+		}).filter((p): p is string => p !== null));
+		// User/model-supplied claim labels are not independent semantic review. This engine has no
+		// authenticated reviewer receipt or entailment adjudicator yet; never turn labels into truth.
+		add("claim_support_not_independently_established", claims.filter((c) => linkedToMet.has(c.id) && SUPPORTING_STATUSES.has(c.status))
+			.map((c) => `claim ${c.id} is labelled ${c.status} by the host/model; no independent semantic-review receipt exists (source retrieval and quote presence do not prove entailment)`));
+		// A recorded ambiguity has no structured resolution receipt in protocol v2. Treat it as open
+		// at L06; re-enter QUERY and explicitly resolve/restate it before any unconditional decision.
+		add("query_ambiguities_resolved", (run.ledger.query?.ambiguities ?? []).map((a, i) =>
+			`QUERY ambiguity #${i + 1} (sha256 ${a.sha256.slice(0, 12)}) has no recorded resolution`));
+		// Explicit premises may be used conditionally, but an unverified assumption cannot support
+		// an unconditional L06 decision.
+		const assumptions = run.ledger.evaluation?.assumptions ?? [];
+		add("unverified_assumptions_blocked", assumptions.filter((a) => a.status !== "verified")
+			.map((a) => `assumption ${a.id} is ${a.status}: its consequence digest is ${a.consequence_if_false.sha256.slice(0, 12)}`));
+		add("assumption_sources_checked", assumptions.filter((a) => a.status === "verified").flatMap((a) => a.evidence_ids
+			.map((id) => evidence.get(id)!).filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL)
+			.filter((e) => currentSourceCheck(run.evidence, e.id, at) === null)
+			.map((e) => `assumption ${a.id}: ${e.id} has no current successful engine-created SOURCE_CHECK receipt`)));
+		add("assumption_independent_sources", assumptions.filter((a) => a.status === "verified").map((a) => {
+			const records = a.evidence_ids.map((id) => evidence.get(id)!).filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL)
+				.filter((e) => currentSourceCheck(run.evidence, e.id, at) !== null);
+			const groups = independenceGroups(records.map((e) => sourceIdentity(e, sourceChecks.get(e.id))));
+			return groups.length < 2 ? `assumption ${a.id} has fewer than two checked independent origins (${groups.length})` : null;
 		}).filter((p): p is string => p !== null));
 		add("numeric_claims_computed", claims.filter((c) => c.numeric && linkedToMet.has(c.id)).map((c) => {
 			if (!c.value || c.value.number === null) return `numeric claim ${c.id} states no value {status, number, unit}, so no receipt can be checked against it`;
@@ -271,21 +304,27 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 	}
 
 	const passed = checks.every((c) => c.passed === true);
-	return { passed, checks, levels: verificationLevels(requirements, answered, run, passed), unmet };
+	const epistemic_boundary = [
+		"SOURCE_RESOLUTION_IS_NOT_CLAIM_SUPPORT: SOURCE_CHECK proves retrieval and metadata capture only.",
+		"CLAIM_STATUS_IS_HOST_ASSESSED: ESTABLISHED, VERIFIED and SUPPORTED labels are not independently adjudicated by this engine.",
+		"REAL_WORLD_TRUTH_IS_NOT_ESTABLISHED: neither source retrieval nor exact-quote presence proves semantic entailment or real-world truth.",
+		"ASSUMPTION_STATUS_IS_HOST_ASSESSED: a verified assumption label is still supplied by the host; inspect its evidence and consequences.",
+		"INDEPENDENCE_IS_NOT_TRUTH: two distinct checked origins reduce single-source risk but can still repeat the same error or share a common cause.",
+	];
+	return { passed, checks, levels: verificationLevels(requirements, answered, run, passed, at), unmet, epistemic_boundary };
 }
 
 /** Highest verification level reached per answered requirement. */
-function verificationLevels(requirements: Requirement[], answered: Map<string, Answer>, run: RunState, passed: boolean): Record<string, VerificationLevel> {
+function verificationLevels(requirements: Requirement[], answered: Map<string, Answer>, run: RunState, passed: boolean, at: Date): Record<string, VerificationLevel> {
 	const evidence = new Map(run.evidence.map((e) => [e.id, e]));
-	const checkedRefs = new Set(run.evidence.filter((e) => e.type === SOURCE_CHECK && e.details.ok === true).map((e) => String(e.details.checks_evidence ?? "")));
 	const claims = run.ledger.evaluation?.claims ?? [];
 	const out: Record<string, VerificationLevel> = {};
 	for (const r of requirements) {
 		const a = answered.get(r.id);
 		if (!a || !passed || a.met !== true) continue;
 		const cited = [...new Set([...a.evidence_ids, ...a.items.flatMap((i) => i.evidence_ids)])].map((id) => evidence.get(id)!);
-		const sources = cited.filter((e) => !ENGINE_TYPES.has(e.type));
-		const resolved = sources.length > 0 && sources.every((e) => checkedRefs.has(e.id));
+		const sources = cited.filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL);
+		const resolved = sources.length > 0 && sources.every((e) => currentSourceCheck(run.evidence, e.id, at, r.max_age_days) !== null);
 		const citedIds = new Set(cited.map((e) => e.id));
 		const numeric = claims.filter((c) => c.numeric && (c.requirement_ids.includes(r.id) || c.evidence_ids.some((id) => citedIds.has(id))));
 		const computed = numeric.length > 0 && numeric.every((c) => c.evidence_ids.some((id) => receiptSupportsClaim(c, evidence.get(id))));

@@ -138,7 +138,7 @@ details code { font-size: 11px; word-break: break-all; }
     last = r;
     args = { claim: r.claim, url: r.source && r.source.url, quote: r.quote };
     const ok = r.verdict === "VERIFIED";
-    $("badge").textContent = ok ? "✓ Verified: the source says this" : "Not verified";
+    $("badge").textContent = ok ? "✓ Exact quote found (claim not verified)" : "Quote not confirmed";
     $("badge").className = "badge " + (ok ? "ok" : "no");
     const at = r.source && r.source.checked_at ? new Date(r.source.checked_at) : null;
     $("when").textContent = at && !isNaN(at) ? "checked " + at.toLocaleString() : "";
@@ -168,7 +168,7 @@ details code { font-size: 11px; word-break: break-all; }
     const reason = ok ? "" : [sentence(r.reason), sentence(r.hint)].filter(Boolean).join(" ");
     $("reason").textContent = reason; show("reason", !!reason);
     $("note").textContent = ok
-      ? "Verified means this page, fetched just now, contains this passage. Read it next to the claim and judge whether it really supports it."
+      ? "This page contains the quoted passage. This check does not establish that the passage logically supports the claim or that the claim is true."
       : "Treat the claim as unconfirmed until a source that contains it is found.";
 
     show("open", !!webUrl(r.open_url || s.final_url || s.url));

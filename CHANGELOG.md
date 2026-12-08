@@ -9,6 +9,9 @@ This project is in pre-release development. Entries summarize notable changes; t
 
 ## Unreleased
 
+### Security and decision integrity
+- Gate 2.2.0 in the canonical Protocol-v2 TypeScript engine: L06 now requires a current successful engine-created SOURCE_CHECK receipt for every cited external source; only checked independent origins count; later failed or stale checks invalidate prior success. L06 also blocks recorded unresolved ambiguities, unverified assumptions, and factual supporting claims without an authenticated independent semantic-review receipt. Verification results carry an explicit epistemic boundary; `rigorx_verify_claim` now labels exact-quote presence separately from semantic support and claim truth; memory `run_validated` provenance preserves the original boundary and is explicitly structural-only. This intentionally prevents unconditional L06 completion until an independent claim-review path exists; retrieval, exact-quote presence and deterministic computation are not treated as proof of real-world truth.
+
 ### Added
 - Vercel ingress verification and contract hardening: `deploy/scripts/verify-vercel-ingress.mjs` performs a read-only identity, metadata and optional gated-Browser check without deploying or printing the optional Vercel automation-bypass value; `deploy/test/verify-vercel-ingress.test.mjs` and `deploy/test/release-manifest.test.mjs` cover the verifier and manifest; `.github/workflows/deployment-contract.yml` runs the offline contract tests, and Browser Core CI now runs `browser/api/*.test.ts`. The release manifest records Vercel as read-only `ingress-only`. See `docs/infra/vercel-ingress-runbook.md`.
 - Zero-cost architecture enforcement (`tests/test_zero_cost_policy.py`) and a canonical service-ownership/secret-name inventory (`docs/infra/service-ownership.md`); refreshed the free-tier ledger and production-environment notes.

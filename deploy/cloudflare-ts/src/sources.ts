@@ -469,11 +469,31 @@ export interface SourceIdentity {
 	primary: boolean;
 }
 
-/** The latest successful SOURCE_CHECK details per checked evidence ID. */
-export function latestChecks(evidence: EvidenceRecord[]): Map<string, JsonObject> {
-	const out = new Map<string, JsonObject>();
-	for (const e of evidence) if (e.type === "SOURCE_CHECK" && typeof e.details.checks_evidence === "string") out.set(e.details.checks_evidence, e.details);
+/** The latest engine-created SOURCE_CHECK receipt per source, including a later failed re-check. */
+export function latestCheckReceipts(evidence: EvidenceRecord[]): Map<string, EvidenceRecord> {
+	const out = new Map<string, EvidenceRecord>();
+	for (const e of evidence) if (e.type === "SOURCE_CHECK" && e.verification === "ENGINE_VERIFIED" && typeof e.details.checks_evidence === "string") out.set(e.details.checks_evidence, e);
 	return out;
+}
+
+/** Latest engine-created check details; failed re-checks deliberately replace earlier successes. */
+export function latestChecks(evidence: EvidenceRecord[]): Map<string, JsonObject> {
+	return new Map([...latestCheckReceipts(evidence)].map(([id, receipt]) => [id, receipt.details]));
+}
+
+export const DEFAULT_SOURCE_CHECK_MAX_AGE_DAYS = 7;
+/** A source check is usable only when it is engine-created, successful, after source capture,
+ * not future-dated, and within the requirement's freshness window (seven days by default). */
+export function currentSourceCheck(evidence: EvidenceRecord[], sourceId: string, at: Date = new Date(), maxAgeDays: number | null = null): JsonObject | null {
+	const receipt = latestCheckReceipts(evidence).get(sourceId);
+	if (!receipt || receipt.details.ok !== true) return null;
+	const sourceIndex = evidence.findIndex((e) => e.id === sourceId);
+	const receiptIndex = evidence.findIndex((e) => e.id === receipt.id);
+	const checkedAt = typeof receipt.details.checked_at === "string" ? Date.parse(receipt.details.checked_at) : Number.NaN;
+	if (sourceIndex < 0 || receiptIndex <= sourceIndex || !Number.isFinite(checkedAt) || checkedAt > at.getTime()) return null;
+	const effectiveMaxAgeDays = maxAgeDays ?? DEFAULT_SOURCE_CHECK_MAX_AGE_DAYS;
+	if ((at.getTime() - checkedAt) / 86_400_000 > effectiveMaxAgeDays) return null;
+	return receipt.details;
 }
 
 export function sourceIdentity(e: EvidenceRecord, check?: JsonObject | null): SourceIdentity {
@@ -622,19 +642,21 @@ export function assessSources(evidence: EvidenceRecord[], claims: Claim[], contr
 	const records = evidence.filter((e) => !["SOURCE_CHECK", "COMPUTE_RECEIPT", "HOST_REPORTED_ACTION", "USER_APPROVAL"].includes(e.type));
 	const ids = records.map((e) => sourceIdentity(e, checks.get(e.id)));
 	const byId = new Map(ids.map((i) => [i.evidence_id, i]));
-	const groups = independenceGroups(ids);
+	const checkedIds = new Set(ids.filter((i) => currentSourceCheck(evidence, i.evidence_id) !== null).map((i) => i.evidence_id));
+	const groups = independenceGroups(ids.filter((i) => checkedIds.has(i.evidence_id)));
 	const groupOf = new Map<string, IndependenceGroup>();
 	for (const g of groups) for (const m of g.members) groupOf.set(m, g);
 	const disputedClaims = new Set(contradictions.filter((c) => !c.resolved).flatMap((c) => c.claim_ids));
 
 	const claimViews = claims.map((c) => {
 		const support = c.evidence_ids.filter((id) => byId.has(id));
-		const supportGroups = [...new Set(support.map((id) => groupOf.get(id)!))];
-		const shared = supportGroups.filter((g) => g.members.filter((m) => support.includes(m)).length > 1)
-			.map((g) => ({ origin: g.key, evidence_ids: g.members.filter((m) => support.includes(m)), reasons: g.reasons }));
+		const checkedSupport = support.filter((id) => currentSourceCheck(evidence, id) !== null);
+		const supportGroups = [...new Set(checkedSupport.map((id) => groupOf.get(id)!))];
+		const shared = supportGroups.filter((g) => g.members.filter((m) => checkedSupport.includes(m)).length > 1)
+			.map((g) => ({ origin: g.key, evidence_ids: g.members.filter((m) => checkedSupport.includes(m)), reasons: g.reasons }));
 		const domains = [...new Set(support.map((id) => byId.get(id)!.domain ?? "unclassified"))];
 		const retracted = support.filter((id) => checkSummary(checks.get(id))?.retracted);
-		const unchecked = support.filter((id) => !checks.get(id) && ["url", "doi", "post", "archive"].includes(byId.get(id)!.kind));
+		const unchecked = support.filter((id) => currentSourceCheck(evidence, id) === null);
 		const fringeOnly = support.length > 0 && support.every((id) => UNCORROBORATED_LAYERS.has(byId.get(id)!.domain as DomainId));
 		const disputed = c.status === "CONTRADICTED" || disputedClaims.has(c.id);
 		let cross: string;
@@ -643,23 +665,26 @@ export function assessSources(evidence: EvidenceRecord[], claims: Claim[], contr
 		else if (disputed) cross = "DISPUTED";
 		else if (fringeOnly) cross = "UNCORROBORATED_FRINGE";
 		else if (supportGroups.length >= 2) cross = "CORROBORATED";
+		else if (unchecked.length === support.length) cross = "NOT_CHECKED";
+		else if (supportGroups.length === 1) cross = "SINGLE_ORIGIN";
 		else if (support.length > 1) cross = "SINGLE_ORIGIN";
 		else cross = "SINGLE_SOURCE";
 		const missing: string[] = [];
-		if (supportGroups.length < 2) missing.push(support.length > 1 ? `a second independent origin (all ${support.length} sources trace to ${supportGroups[0]?.key ?? "one origin"})` : "a second independent origin");
-		if (unchecked.length) missing.push(`a source check (rigorx_check_source) for ${unchecked.join(", ")}`);
+		if (supportGroups.length < 2) missing.push(supportGroups.length === 0 ? "two checked independent origins" : `a second checked independent origin (only ${supportGroups.length} checked group: ${supportGroups[0]?.key ?? "unknown"})`);
+		if (unchecked.length) missing.push(`a current successful engine-created source check (rigorx_check_source) for ${unchecked.join(", ")}`);
 		if (!support.some((id) => byId.get(id)!.primary)) missing.push("primary evidence (a DOI/arXiv/PubMed record, or a source declared primary)");
 		if (fringeOnly) missing.push("corroboration from outside the dark-web and conspiracy layers (DL04, DL11)");
 		if (disputed) missing.push("resolution of the contradiction");
 		if (retracted.length) missing.push(`replacement for retracted ${retracted.join(", ")}`);
 		const view: JsonObject = {
-			claim_id: c.id, status: c.status, cross_check: cross, supporting_evidence: support, independent_origins: supportGroups.length,
+			claim_id: c.id, status: c.status, cross_check: cross, supporting_evidence: support, checked_supporting_evidence: checkedSupport,
+			unchecked_sources: unchecked, independent_origins: supportGroups.length,
 			origins: supportGroups.map((g) => g.key), shared_origins: shared as unknown as Json, domains, contradicted_by_record: disputed, missing,
 		};
 		if (support.some((id) => UNCORROBORATED_LAYERS.has(byId.get(id)!.domain as DomainId))) view.d09_state = D09_STATES[c.status] ?? "UNVERIFIED";
 		return view;
 	});
-	const crossChecked = new Set(claimViews.filter((v) => v.cross_check === "CORROBORATED").flatMap((v) => v.supporting_evidence as string[]));
+	const crossChecked = new Set(claimViews.filter((v) => v.cross_check === "CORROBORATED").flatMap((v) => v.checked_supporting_evidence as string[]));
 
 	const sources = ids.map((i) => {
 		const ck = checkSummary(checks.get(i.evidence_id));
@@ -674,11 +699,11 @@ export function assessSources(evidence: EvidenceRecord[], claims: Claim[], contr
 		else if (ck?.retracted) { verdict = "REJECTED"; reason = "the work is retracted (Crossref / Retraction Watch / OpenAlex)"; }
 		else if (linkedClaims.some((c) => c.status === "FAILED")) { verdict = "REJECTED"; reason = "a claim resting on it is FAILED"; }
 		else if (linkedClaims.some((c) => c.status === "CONTRADICTED" || disputedClaims.has(c.id))) { verdict = "DISPUTED"; reason = "a claim resting on it is contradicted"; }
-		else if (stage === "CROSS_CHECKED" && linkedClaims.some((c) => ["ESTABLISHED", "VERIFIED", "SUPPORTED"].includes(c.status))) { verdict = "ACCEPTED"; reason = "supports a claim together with an independent origin"; }
+		else if (stage === "CROSS_CHECKED" && linkedClaims.some((c) => ["ESTABLISHED", "VERIFIED", "SUPPORTED"].includes(c.status))) { verdict = "INSUFFICIENT"; reason = "two checked origins are linked to a host-assessed supporting claim; semantic support is not independently reviewed"; }
 		else if (!linkedClaims.length) reason = "no claim rests on it yet";
 		return {
 			evidence_id: i.evidence_id, ref: i.ref, kind: i.kind, canonical: i.canonical, site: i.site, domain: i.domain, domain_basis: i.domain_basis, original_layer: i.original_layer,
-			archive: i.archive as unknown as Json, access: i.access, primary: i.primary, origin_group: groupOf.get(i.evidence_id)!.key,
+			archive: i.archive as unknown as Json, access: i.access, primary: i.primary, origin_group: groupOf.get(i.evidence_id)?.key ?? null,
 			lifecycle: { stage, verdict, reason }, check: ck as unknown as Json,
 		} as JsonObject;
 	});

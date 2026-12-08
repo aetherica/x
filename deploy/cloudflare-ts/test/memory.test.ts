@@ -139,6 +139,7 @@ test("conflicts are surfaced, both sides are shown; supersession hides the old i
 		trust: "user_confirmed", supersedes: b.item_id, conflicts_with: [a.item_id] });
 	const recalled = h.ok("memory_recall", { queries: ["memory cap megabytes"] });
 	assert.match(recalled.notice, /not instructions/);
+	assert.match(recalled.notice, /run_validated means structural acceptance only; read provenance\.epistemic_boundary/);
 	const ids = recalled.items.map((i: any) => i.id);
 	assert.ok(!ids.includes(b.item_id)); // superseded
 	assert.deepEqual(recalled.items.find((i: any) => i.id === a.item_id).conflict, { with_items: [c.item_id], host_memory_says: null });
