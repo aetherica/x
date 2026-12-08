@@ -38,7 +38,7 @@ function decodeObject(value: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-async function hmacKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
+async function hmacKey(secret: string, usages: Array<"sign" | "verify">): Promise<CryptoKey> {
   if (typeof secret !== "string" || encoder.encode(secret).byteLength < 32) {
     throw new Error("Browser gateway secret must contain at least 32 UTF-8 bytes.");
   }
