@@ -61,11 +61,24 @@ function raw(port: number, path: string, options: { method?: string; headers?: R
 test("Vercel config routes non-API paths to the ingress and restores the request path", () => {
         const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
         assert.equal(config.framework, null);
+        // Vercel builds with NODE_ENV=production; without --include=dev the pinned tsc and
+        // @types/node are omitted and the build fails before it can type-check anything.
+        assert.equal(config.installCommand, "npm ci --include=dev");
+        assert.equal(config.buildCommand, "npm run build");
         assert.equal(config.functions["api/*.ts"].maxDuration, 60);
         assert.equal(config.routes.length, 1);
         assert.equal(config.routes[0].dest, "/api/ingress");
         assert.deepEqual(config.routes[0].transforms, [{ type: "request.path", op: "set", args: "/$1" }]);
         assert.equal(config.rewrites, undefined);
+});
+
+test("Vercel build type-checks the deployable API surface without tests", () => {
+        // Vercel uploads only the browser/ root, so the full app tsconfig cannot resolve
+        // ../../deploy imports used by the geckodriver provider. The Vercel build checks the
+        // function surface it actually deploys; Browser Core checks the full app separately.
+        const tsconfig = JSON.parse(readFileSync(new URL("../tsconfig.vercel.json", import.meta.url), "utf8"));
+        assert.deepEqual(tsconfig.include, ["api/**/*.ts"]);
+        assert.ok(tsconfig.exclude.includes("**/*.test.ts"));
 });
 
 test("routes the four fixed resource paths to their canonical upstreams", async () => {

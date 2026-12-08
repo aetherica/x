@@ -29,6 +29,8 @@ jobs:
         run: npx --prefix browser tsc -p browser/tsconfig.json
       - name: Type-check production sources and tests
         run: npx --prefix browser tsc -p browser/tsconfig.test.json
+      - name: Type-check the Vercel deployable surface
+        run: npx --prefix browser tsc -p browser/tsconfig.vercel.json
       - name: Check shell entrypoints
         run: |
           bash -n browser/install-termux.sh

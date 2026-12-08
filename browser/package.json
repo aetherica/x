@@ -11,12 +11,13 @@
     "aetherica-browser": "./cli.mjs"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.vercel.json",
     "test": "node --no-warnings --experimental-strip-types --test core/*.test.ts egress/*.test.ts geckodriver/*.test.ts providers/*.test.ts routing/*.test.ts sessions/*.test.ts hosted/*.test.ts api/*.test.ts",
     "start": "node --experimental-strip-types server.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "typecheck:prod": "tsc -p tsconfig.json",
-    "typecheck:test": "tsc -p tsconfig.test.json"
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "typecheck:vercel": "tsc -p tsconfig.vercel.json"
   },
   "license": "MIT",
   "dependencies": {

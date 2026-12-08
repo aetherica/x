@@ -172,6 +172,11 @@ for all deployments, automated verification must supply `VERCEL_AUTOMATION_BYPAS
   `--include-browser` only when you accept waking the free service.
 - **A READY Vercel build is not evidence of a working proxy.** Only the verifier result, or an
   equivalent authenticated check, is evidence.
-- **The Vercel build type-checks production sources only.** `browser/package.json` runs
-  `tsc -p tsconfig.json`; that config excludes `*.test.ts`. `tsconfig.test.json` adds the tests
-  and is run by the Browser Core workflow, not by the Vercel build.
+- **The Vercel build type-checks the deployable surface.** `browser/package.json` runs
+  `tsc -p tsconfig.vercel.json`; that config includes only `api/**/*.ts` (the functions Vercel
+  deploys) and excludes `*.test.ts`. Vercel uploads only the `browser/` root, so the full app
+  tsconfig cannot resolve the `../../deploy/...` imports used by the geckodriver provider.
+  Browser Core type-checks the full app, tests included, outside the Vercel build.
+- **Vercel installs build tooling explicitly.** `browser/vercel.json` sets
+  `installCommand: npm ci --include=dev` because Vercel builds with `NODE_ENV=production`, which
+  otherwise omits the pinned `typescript` and `@types/node` dependencies.
