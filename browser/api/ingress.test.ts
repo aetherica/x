@@ -65,6 +65,7 @@ test("Vercel config routes non-API paths to the ingress and restores the request
         // @types/node are omitted and the build fails before it can type-check anything.
         assert.equal(config.installCommand, "npm ci --include=dev");
         assert.equal(config.buildCommand, "npm run build");
+        assert.equal(config.outputDirectory, "public");
         assert.equal(config.functions["api/*.ts"].maxDuration, 60);
         assert.equal(config.routes.length, 1);
         assert.equal(config.routes[0].dest, "/api/ingress");

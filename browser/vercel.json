@@ -3,6 +3,7 @@
   "framework": null,
   "installCommand": "npm ci --include=dev",
   "buildCommand": "npm run build",
+  "outputDirectory": "public",
   "functions": {
     "api/*.ts": {
       "maxDuration": 60

@@ -180,3 +180,7 @@ for all deployments, automated verification must supply `VERCEL_AUTOMATION_BYPAS
 - **Vercel installs build tooling explicitly.** `browser/vercel.json` sets
   `installCommand: npm ci --include=dev` because Vercel builds with `NODE_ENV=production`, which
   otherwise omits the pinned `typescript` and `@types/node` dependencies.
+- **The build emits no static site.** `outputDirectory` is `public` and the tracked
+  `browser/public/.gitkeep` keeps that directory present. The typecheck produces no assets, so
+  the build would otherwise fail Vercel's output-directory check. The `routes` entry still sends
+  every non-API request to the ingress; no source files are served statically.
