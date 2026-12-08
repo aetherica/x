@@ -22,7 +22,7 @@ This checklist separates public source review from a stable release. The reposit
 - [ ] Confirm public issue/discussion policy and repository settings.
 - [x] Record full-history scan tool, date, scanned refs, and result in release receipts (see engineering/ai-system/06-EXECUTION-RECEIPTS.md).
 
-## B. Stable `0.4.0` release gates
+## B. Stable `0.4.1` release gates
 
 - [ ] Complete remaining integration acceptance.
 - [ ] Run CI on exact final candidate SHA: Python 3.13/3.15, Ruff, full tests, validators, source/wheel build, installed-wheel smoke, and `pip check`.
@@ -33,7 +33,7 @@ This checklist separates public source review from a stable release. The reposit
 - [ ] Reconcile capability claims and requirements-to-tests.
 - [ ] Prepare migration/compatibility notes and install/usage docs.
 - [ ] Decide distribution and secure publishing if needed.
-- [ ] Tag `v0.4.0` only after acceptance; verify tag SHA and artifact checksums.
+- [ ] Tag `v0.4.1` only after acceptance; verify tag SHA and artifact checksums.
 
 ## C. Current confirmed findings
 
@@ -53,6 +53,6 @@ This checklist separates public source review from a stable release. The reposit
 3. Configure branch protection and public issue/security settings.
 4. Review the stale Dependabot ref after scanning all refs.
 5. Make the repository public through GitHub settings.
-6. Run exact-head CI and publish a clearly labeled development pre-release. Stable `v0.4.0` remains a separate decision.
+6. Run exact-head CI and publish a clearly labeled development pre-release. Stable `v0.4.1` remains a separate decision.
 
 **Do not represent this repository as a stable, production-ready autonomous AI system.**

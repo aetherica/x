@@ -15,8 +15,10 @@ test("hosted registry advertises the complete browser action surface with safety
   for(const tool of BROWSER_TOOLS){
     assert.deepEqual(tool.securitySchemes,[{type:"oauth2",scopes:[
       "browser:access",
-      ["aetherica_browser_write","aetherica_browser_click"].includes(tool.name)?"browser:write":
-      tool.name==="aetherica_browser_submit"?"browser:submit":"browser:read"
+      ...(tool.name==="aetherica_browser_create_session"?["browser:read","browser:write","browser:submit"]:[
+        ["aetherica_browser_write","aetherica_browser_click"].includes(tool.name)?"browser:write":
+        tool.name==="aetherica_browser_submit"?"browser:submit":"browser:read"
+      ])
     ]}],tool.name);
   }
 });
@@ -24,6 +26,15 @@ test("hosted registry advertises the complete browser action surface with safety
 test("registry refuses calls without authenticated owner context",async()=>{
   const registry=new BrowserToolRegistry({} as any);
   await assert.rejects(()=>registry.call({ownerId:""},"aetherica_browser_create_session"),/Verified OAuth owner identity/);
+});
+
+test("session live-view URLs are returned only as widget metadata, not visible session fields",async()=>{
+  const runtime={create:async()=>({sessionId:"session-1",provider:"hyperbrowser",status:"running",createdAt:"2026-12-01T00:00:00.000Z",liveViewUrl:"https://app.hyperbrowser.ai/live?token=private-session-token"})};
+  const registry=new BrowserToolRegistry(runtime as any);
+  const result=await registry.call({ownerId:"owner",scopes:["browser:read","browser:write","browser:submit"]},"aetherica_browser_create_session") as any;
+  assert.equal(result.sessionId,"session-1");
+  assert.equal("liveViewUrl" in result,false);
+  assert.equal(result._meta.liveViewUrl,"https://app.hyperbrowser.ai/live?token=private-session-token");
 });
 
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";

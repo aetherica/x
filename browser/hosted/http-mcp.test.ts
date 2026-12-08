@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { BrowserMcpHttpTransport } from "./http-mcp.ts";
 import { BrowserScopeError } from "./tool-registry.ts";
+import { BROWSER_PANEL_URI, BROWSER_TOOLS } from "./tool-definitions.ts";
 
 const resource="https://browser.example.com/browser-mcp";
 const now=Math.floor(Date.now()/1000);
@@ -40,6 +41,41 @@ test("initialize and tools/list implement stateless MCP JSON-RPC",async()=>{
   const listed=(await list.json() as any).result.tools[0];
   assert.equal(listed.name,"aetherica_browser_read");
   assert.deepEqual(listed.securitySchemes,[{type:"oauth2",scopes:["browser:access","browser:read"]}]);
+  const createTool=BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_create_session");
+  assert.equal(createTool?._meta?.ui && (createTool._meta.ui as any).resourceUri,BROWSER_PANEL_URI);
+});
+
+test("Browser MCP publishes the interactive panel resource and display modes",async()=>{
+  const init=await transport.fetch(request("POST",{jsonrpc:"2.0",id:10,method:"initialize",params:{protocolVersion:"2025-11-25"}}));
+  assert.equal((await init.json() as any).result.capabilities.resources.listChanged,false);
+  const listed=await transport.fetch(request("POST",{jsonrpc:"2.0",id:11,method:"resources/list"}));
+  assert.equal((await listed.json() as any).result.resources[0].uri,BROWSER_PANEL_URI);
+  const read=await transport.fetch(request("POST",{jsonrpc:"2.0",id:12,method:"resources/read",params:{uri:BROWSER_PANEL_URI}}));
+  const resource=(await read.json() as any).result.contents[0];
+  assert.equal(resource.mimeType,"text/html;profile=mcp-app");
+  assert.match(resource.text,/Interactive browser panel/);
+  const script=resource.text.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script,"browser panel script exists");
+  assert.doesNotThrow(()=>new Function(script));
+  assert.deepEqual(resource._meta["openai/ui"].availableDisplayModes,["inline","fullscreen","pip"]);
+  assert.deepEqual(resource._meta.ui.csp.frameDomains,["https://app.hyperbrowser.ai"]);
+});
+
+test("tool result keeps provider live-view capability out of model-visible content",async()=>{
+  const protectedTransport=new BrowserMcpHttpTransport({
+    registry:{
+      list:()=>[],
+      call:async()=>({sessionId:"session-1",provider:"hyperbrowser",status:"running",_meta:{liveViewUrl:"https://app.hyperbrowser.ai/live?token=private-session-token"}}),
+    } as any,
+    resourceUri:resource,
+    verifyToken:async()=>null,
+  });
+  const response=await protectedTransport.fetchAuthenticated(request("POST",{jsonrpc:"2.0",id:13,method:"tools/call",params:{name:"aetherica_browser_create_session",arguments:{}}}),"owner",["browser:access","browser:read"]);
+  const payload=await response.json() as any;
+  const result=payload.result;
+  assert.equal(result.structuredContent.sessionId,"session-1");
+  assert.equal(JSON.stringify(result.content).includes("private-session-token"),false);
+  assert.equal(result._meta.liveViewUrl,"https://app.hyperbrowser.ai/live?token=private-session-token");
 });
 
 test("tools/call uses the verified token subject, never a client-supplied owner",async()=>{

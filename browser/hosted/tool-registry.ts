@@ -10,7 +10,7 @@ export interface AuthenticatedBrowserContext {
   scopes?: readonly string[];
 }
 
-import { BROWSER_TOOLS, BrowserScopeError, requiredScope, type BrowserToolDefinition } from "./tool-definitions.ts";
+import { BROWSER_TOOLS, BrowserScopeError, requiredScope, BROWSER_READ_SCOPE, BROWSER_WRITE_SCOPE, BROWSER_SUBMIT_SCOPE, type BrowserToolDefinition } from "./tool-definitions.ts";
 export { BROWSER_TOOLS, BrowserScopeError, requiredScope, BROWSER_READ_SCOPE, BROWSER_WRITE_SCOPE, BROWSER_SUBMIT_SCOPE } from "./tool-definitions.ts";
 
 export class BrowserToolRegistry {
@@ -22,11 +22,16 @@ export class BrowserToolRegistry {
     const scope=requiredScope(name);
     if(!scope) throw new Error("Unknown browser tool.");
     const granted=context.scopes ?? [];
-    if(!granted.includes(scope)) throw new BrowserScopeError(name,scope);
+    const required=name==="aetherica_browser_create_session"?[BROWSER_READ_SCOPE,BROWSER_WRITE_SCOPE,BROWSER_SUBMIT_SCOPE]:[scope];
+    for(const requiredScope of required) if(!granted.includes(requiredScope)) throw new BrowserScopeError(name,requiredScope);
     const sessionId=typeof args.session_id==="string"?args.session_id:"";
     switch(name){
       case "aetherica_browser_create_session":
-        return this.runtime.create(context.ownerId);
+      {
+        const session = await this.runtime.create(context.ownerId);
+        const { liveViewUrl, ...publicSession } = session;
+        return { ...publicSession, ...(liveViewUrl ? { _meta: { liveViewUrl } } : {}) };
+      }
       case "aetherica_browser_navigate":
         return this.runtime.navigate(context.ownerId,sessionId,{url:String(args.url??""),...(args.wait_until==="load"?{wait_until:"load" as const}:{}),...(typeof args.timeout_ms==="number"?{timeout_ms:args.timeout_ms}:{})});
       case "aetherica_browser_read":

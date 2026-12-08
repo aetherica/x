@@ -36,11 +36,12 @@ test("Hyperbrowser adapter uses API key header and session lifecycle endpoints",
   const calls: Array<{url:string;init?:RequestInit}> = [];
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url=String(input);calls.push({url,init});
-    return new Response(JSON.stringify({id:"hb-1",status:"active",wsEndpoint:"wss://hb.example/cdp",liveUrl:"https://hb.example/live"}),{status:200});
+    return new Response(JSON.stringify({id:"hb-1",status:"active",wsEndpoint:"wss://hb.example/cdp",liveUrl:"https://app.hyperbrowser.ai/live?token=private-session-token"}),{status:200});
   }) as typeof fetch;
   const provider=new HyperbrowserProvider({apiKey:"hb-secret",fetcher});
   const session=await provider.createSession({timeoutMs:300_000});
   assert.equal(session.cdpUrl,"wss://hb.example/cdp");
+  assert.equal(session.liveViewUrl,"https://app.hyperbrowser.ai/live?token=private-session-token");
   assert.equal(JSON.parse(String(calls[0]?.init?.body)).timeoutMinutes,5);
   assert.equal(new Headers(calls[0]?.init?.headers).get("x-api-key"),"hb-secret");
   await provider.stopSession("hb-1");

@@ -2,8 +2,10 @@
 
 **Document ID:** RX-PIPELINE-001  
 **Version:** 1.0.0  
-**Status:** IMPLEMENTATION SPECIFICATION — pending runtime implementation and owner ratification  
-**Canonical repository:** `aetherica/rigor.x`  
+**Status:** PARTIAL — the deterministic 11-stage controller and SQLite persistence are implemented; external adapters, registry integration and durable evidence runtime remain incomplete. See the [implementation ledger](../recovery/PIPELINE-IMPLEMENTATION-LEDGER.md) for scope and verification status.
+
+**Canonical repository:** `aetherica/x`
+
 **Canonical branch:** `main`
 
 ## 1. Purpose and authority

@@ -5,7 +5,9 @@ import { loadSharedSourcePolicy } from "./shared-policy.ts";
 
 test("public resolution is allowed and cached", async () => {
   let calls = 0;
-  const gate = new ResolvedDestinationGate({ resolver: async () => { calls++; return { addresses:["93.184.216.34"], error:null }; }, ttlMs:1000 });
+  // Keep this above concurrent-suite scheduling delays; the test checks normalization/cache hits,
+  // not expiry timing (covered by the session/cache contract tests).
+  const gate = new ResolvedDestinationGate({ resolver: async () => { calls++; return { addresses:["93.184.216.34"], error:null }; }, ttlMs:60_000 });
   assert.equal(await gate.check("example.com"), null);
   assert.equal(await gate.check("EXAMPLE.COM."), null);
   assert.equal(calls,1);

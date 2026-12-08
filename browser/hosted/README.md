@@ -1,4 +1,4 @@
-# Hosted Browser MCP — implementation foundation (NOT deployed)
+# Hosted Browser MCP — implementation and deployment status
 
 The cross-AI browser implementation is in the public repository `aetherica/x`. The private repository `aetherica/xs` is untouched.
 
@@ -27,7 +27,9 @@ The repository already contains an OAuth-protected Streamable HTTP RIGOR-X MCP e
 
 That does **not** mean Browser MCP should reuse the RIGOR-X access token. Browser MCP must have its own resource/audience-bound token and isolated browser-session authorization. Core tokens must not be replayable against Browser MCP. Do not modify or overload the production RIGOR-X OAuth route as a shortcut.
 
-The current Playwright/CDP engine needs a Node execution boundary; it cannot run directly inside the Cloudflare Worker runtime. The hosted service factory now wires the provider router, SQLite session store, runtime and tool registry together. A stateless Streamable HTTP transport is implemented, with token verification deliberately injected so it cannot silently trust client-supplied owner IDs. It is not yet mounted behind a concrete Browser MCP OAuth issuer. The current SQLite store is single-process only; multi-replica deployment requires a shared transactional store.
+The current Playwright/CDP engine needs a Node execution boundary; it cannot run directly inside the Cloudflare Worker runtime. The Node runtime mounts the service factory and stateless Streamable HTTP transport at `/browser-mcp` behind its multi-resource OAuth issuer when the default-off `AETHERICA_BROWSER_MCP_ENABLED` flag is enabled. Token verification supplies the owner identity; the transport never trusts client-supplied owner IDs. The current SQLite store is single-process only; multi-replica deployment requires a shared transactional store.
+
+The ChatGPT Browser panel is an MCP Apps UI resource on this endpoint. Creating a browser session renders the provider live view in a ChatGPT panel with inline, fullscreen and picture-in-picture modes. The provider live-view URL is passed only as tool-result `_meta` for the widget; it is excluded from model-visible text and structured content. Other MCP hosts can continue using the tools without rendering the UI. ChatGPT custom MCP apps currently require ChatGPT web; mobile custom MCP connections are not supported.
 
 ## Runtime configuration
 
@@ -53,16 +55,13 @@ Runtime gates and lifecycle; the attestation and proxy are required when enabled
 
 GitHub Actions secrets are not automatically injected into Render, Railway, Cloudflare or another runtime. Configure runtime secrets separately in the chosen service's secret manager. Never put credential values in source, pull requests, chat or logs.
 
-## Remaining gates before a usable hosted service
+## Remaining gates before a verified hosted service
 
-1. **Implemented in this feature branch:** reuse the existing Aetherica authorization server and account/consent flow as a multi-resource issuer. RIGOR-X remains `/mcp`; Browser MCP is `/browser-mcp`, with an exact distinct audience and mandatory `browser:access` scope. The existing `/mcp` audience remains the default and legacy-grant target for old clients.
-2. **Implemented behind an explicit default-off flag:** Node mounts the service factory and transport only when `AETHERICA_BROWSER_MCP_ENABLED=true`. The Browser resource server validates its own audience and scope, then supplies the owner identity from verified token claims; request bodies cannot select an owner.
-3. **Implemented, single-process only:** the service uses single-process SQLite and refuses more than one replica. Multi-replica hosting still needs a shared transactional store. Expiry reaping, provider-state reconciliation, per-action time budgets, atomic per-owner quotas, orphan cleanup and restart recovery are implemented; sessions whose provider state cannot be established fail closed (503) rather than being used.
-4. **Enforced for local Firefox; external for Hyperbrowser.** Connection-time pinning and redirect refusal cover browser-owned fetch. The local provider's managed proxy is the connection-level boundary and is covered by network-boundary tests. Hyperbrowser documents no session-level network policy (`allowInternetAccess`/`allowOut`/`denyOut` are Sandbox-only and IPv6 targets are unsupported there), so Browser MCP requires `HYPERBROWSER_PROXY_SERVER` and every session is created with `useProxy`. That operator-run proxy must resolve DNS itself, allow only globally routable IPv4, and deny all IPv6, private, loopback, link-local, metadata and reserved ranges. Code cannot inspect the proxy's policy, so live egress conformance remains unverified until a staging session proves public success plus private/metadata/IPv6 denial. `AETHERICA_BROWSER_PROVIDER_EGRESS` remains an acknowledgement, not proof.
-5. Artifact retention/deletion is implemented (temporary artifact root sweep plus immediate removal after embedding). Artifact size limits remain provider/deployment configuration; local paths and CDP URLs are never returned to clients.
-6. Run minimal live provider smoke tests only after explicit approval of possible free-credit use or charge exposure.
-7. Test connection and behavior separately in ChatGPT, Claude, Gemini (where available), and other MCP hosts.
-8. Staging deployment requires explicit owner approval; production requires separate approval.
+1. **Enforced for local Firefox; external for Hyperbrowser.** Connection-time pinning and redirect refusal cover browser-owned fetch. The local provider's managed proxy is the connection-level boundary and is covered by network-boundary tests. Hyperbrowser requires `HYPERBROWSER_PROXY_SERVER` and every session is created with `useProxy`. That operator-run proxy must resolve DNS itself, allow only globally routable IPv4, and deny all IPv6, private, loopback, link-local, metadata and reserved ranges. Code cannot inspect the proxy's policy, so live egress conformance remains unverified until a staging session proves public success plus private/metadata/IPv6 denial. `AETHERICA_BROWSER_PROVIDER_EGRESS` remains an acknowledgement, not proof.
+2. Artifact retention/deletion is implemented (temporary artifact root sweep plus immediate removal after embedding). Artifact size limits remain provider/deployment configuration; local paths and CDP URLs are never returned to clients.
+3. Run minimal live provider smoke tests only after explicit approval of possible provider-credit use or charge exposure.
+4. Test the ChatGPT MCP App panel and OAuth separately from the server-side browser tests; the package's fresh-install ChatGPT acceptance is not implied by source tests.
+5. Staging deployment requires explicit owner approval; production requires separate approval.
 
 ## Safety and cost boundaries
 
@@ -73,4 +72,4 @@ GitHub Actions secrets are not automatically injected into Render, Railway, Clou
 - A configured environment variable is not proof of provider authentication, account entitlement, remaining quota or available credits.
 - Browser-originated URL checks are defense-in-depth only; network egress controls remain mandatory.
 
-**Status:** Browser engine, provider adapters, owner-scoped runtime, MCP tool definitions, resource-scoped OAuth integration with per-tool scopes, a default-off Node runtime mount and Gate 4 lifecycle/accounting are implemented on this feature branch. Residual blockers: provider-side and host network egress isolation is not technically verifiable from code (operator attestation only, fail-closed); no live provider session has been validated; no provider CDP URL sanitization can protect against a provider that ignores its own network policy. Host acceptance and any staging deployment remain unapproved.
+**Status:** Browser engine, provider adapters, owner-scoped runtime, resource-scoped OAuth, per-tool scopes, default-off Node mount, lifecycle accounting and the ChatGPT MCP Apps live-view panel are implemented in source. Residual blockers: provider-side and host network egress isolation is not technically verifiable from code (operator attestation only, fail-closed); no live provider session or ChatGPT panel acceptance is recorded; and a provider-supplied live-view URL is a session capability that must remain in widget-only metadata. Staging/production deployment still follows the owner approval boundary.
