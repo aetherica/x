@@ -8,7 +8,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const PLACEHOLDER_HYPERDRIVE_ID = "00000000-0000-0000-0000-000000000000";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// `wrangler hyperdrive create` returns 32 hex characters; older configurations may be UUID-shaped.
+const HYPERDRIVE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const isPlaceholder = (id) => id === PLACEHOLDER_HYPERDRIVE_ID || /^0{32}$/.test(id);
 
 function git(args) {
   const r = spawnSync("git", args, { encoding: "utf8" });
@@ -35,18 +37,18 @@ export function resolveHyperdriveConfig({ configPath, env }) {
   const text = readFileSync(configPath, "utf8");
   const configured = hyperdriveIdFromConfig(text);
   const override = (env.HYPERDRIVE_ID ?? "").trim();
-  if (override && !UUID.test(override)) {
-    throw new Error("HYPERDRIVE_ID must be the UUID returned by `wrangler hyperdrive create`");
+  if (override && !HYPERDRIVE_ID.test(override)) {
+    throw new Error("HYPERDRIVE_ID must be the configuration id returned by `wrangler hyperdrive create`");
   }
   const chosen = override || configured;
-  if (chosen === PLACEHOLDER_HYPERDRIVE_ID) {
+  if (isPlaceholder(chosen)) {
     throw new Error(
       "Production deploy blocked: the HYPERDRIVE binding still has the placeholder id. " +
         "Activate the rigorx_cf_worker role, create a caching-disabled Hyperdrive configuration for the shared Supabase database, " +
         "and set the HYPERDRIVE_ID secret (or commit the real id). See docs/infra/shared-oauth-storage-runbook.md.",
     );
   }
-  if (!UUID.test(chosen)) throw new Error(`HYPERDRIVE binding id is not a UUID: ${chosen}`);
+  if (!HYPERDRIVE_ID.test(chosen)) throw new Error(`HYPERDRIVE binding id is not a Hyperdrive configuration id: ${chosen}`);
   if (!override) return { configPath, hyperdriveId: chosen, temporary: false };
   const temporary = resolve(configPath, "..", `.wrangler.production-${process.pid}.jsonc`);
   writeFileSync(temporary, text.replace(configured, chosen), { mode: 0o600 });
