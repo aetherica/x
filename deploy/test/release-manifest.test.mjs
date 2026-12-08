@@ -49,6 +49,13 @@ test("Vercel is not claimed as an HTTP MCP runtime", async () => {
         assert.equal(vercel.root_directory, "browser");
         assert.equal(vercel.entrypoint, "browser/server.ts");
         assert.equal(vercel.ingress_entrypoint, "browser/api/ingress.ts");
+        assert.deepEqual(vercel.ingress_verification, {
+                mode: "read-only",
+                script: "deploy/scripts/verify-vercel-ingress.mjs",
+                bypass_env: "VERCEL_AUTOMATION_BYPASS_SECRET",
+                default_scope: "canonical-only",
+                browser_scope_flag: "--include-browser",
+        });
         assert.deepEqual(vercel.ingress_routes, {
                 "/mcp": "https://x.aetherica.workers.dev",
                 "/.well-known/oauth-protected-resource/mcp": "https://x.aetherica.workers.dev",
@@ -115,6 +122,14 @@ test("canonical issuer and ingress-route violations are refused", async () => {
         const vercelIssuer = clone();
         provider(vercelIssuer, "vercel-project").oauth_issuer = vercelIssuer.canonical.oauth_issuer;
         assert.match((await validateManifest(vercelIssuer, { repoRoot })).join("\n"), /vercel-project must not claim an OAuth issuer/);
+
+        const writableVerification = clone();
+        provider(writableVerification, "vercel-project").ingress_verification.mode = "deploy";
+        assert.match((await validateManifest(writableVerification, { repoRoot })).join("\n"), /ingress_verification\.mode must be read-only/);
+
+        const missingVerificationScript = clone();
+        provider(missingVerificationScript, "vercel-project").ingress_verification.script = "deploy/scripts/does-not-exist.mjs";
+        assert.match((await validateManifest(missingVerificationScript, { repoRoot })).join("\n"), /ingress verification script does not exist/);
 });
 
 test("identity summary never treats green health alone as synchronization", () => {

@@ -1,0 +1,46 @@
+name: Deployment Contract
+# Read-only checks for the release manifest and the Vercel ingress contract. This workflow
+# never deploys, never reads a secret value and never contacts a provider.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/release-manifest.json"
+      - "deploy/scripts/**"
+      - "deploy/test/**"
+      - "browser/api/**"
+      - "browser/vercel.json"
+      - ".github/workflows/deployment-contract.yml"
+  pull_request:
+    paths:
+      - "deploy/release-manifest.json"
+      - "deploy/scripts/**"
+      - "deploy/test/**"
+      - "browser/api/**"
+      - "browser/vercel.json"
+      - ".github/workflows/deployment-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployment-contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Validate the release manifest offline
+        run: node deploy/scripts/verify-release-manifest.mjs --manifest deploy/release-manifest.json
+      - name: Check the Vercel verifier syntax
+        run: node --check deploy/scripts/verify-vercel-ingress.mjs
+      - name: Test release and Vercel ingress contracts
+        run: node --test deploy/test/*.test.mjs
+      - name: Test the Vercel ingress handler
+        run: node --no-warnings --experimental-strip-types --test browser/api/*.test.ts

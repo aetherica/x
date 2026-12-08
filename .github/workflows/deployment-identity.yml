@@ -1,11 +1,23 @@
 name: Deployment identity
 # Read-only reconciliation: every probed host must be healthy AND report the same 12-character
-# commit tag as the exact main SHA. Green /health alone is not synchronization.
+# commit tag as the exact main SHA. Green /health alone is not synchronization. A manual dispatch
+# may also verify an existing Vercel ingress deployment; that check never deploys or prints the
+# optional Vercel automation-bypass value.
 on:
   workflow_dispatch:
     inputs:
       include_staging:
         description: "Also probe the gated Render Browser MCP host (wakes the free service)"
+        type: boolean
+        required: false
+        default: false
+      vercel_url:
+        description: "Optional Vercel ingress deployment origin to verify read-only"
+        type: string
+        required: false
+        default: ""
+      include_browser:
+        description: "With vercel_url, also verify the gated Render Browser path (wakes the free service)"
         type: boolean
         required: false
         default: false
@@ -34,6 +46,18 @@ jobs:
             args+=(--skip-provider render-runtime)
           fi
           node deploy/scripts/verify-release-manifest.mjs "${args[@]}"
+      - name: Verify optional Vercel ingress
+        if: github.event_name == 'workflow_dispatch' && inputs.vercel_url != ''
+        env:
+          VERCEL_URL: ${{ inputs.vercel_url }}
+          INCLUDE_BROWSER: ${{ inputs.include_browser }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          args=(--url "$VERCEL_URL" --expected-sha "$GITHUB_SHA" --summary /tmp/vercel-ingress.md)
+          if [ "$INCLUDE_BROWSER" = "true" ]; then args+=(--include-browser); fi
+          node deploy/scripts/verify-vercel-ingress.mjs "${args[@]}"
+          cat /tmp/vercel-ingress.md >> "$GITHUB_STEP_SUMMARY"
       - name: Raise issue on drift
         if: failure()
         env:

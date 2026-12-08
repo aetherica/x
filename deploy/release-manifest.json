@@ -188,6 +188,13 @@
       "ingress_browser_mcp_gated": true,
       "ingress_identity_paths": ["/health", "/version"],
       "ingress_render_probe_env": "AETHERICA_INGRESS_PROBE_RENDER",
+      "ingress_verification": {
+        "mode": "read-only",
+        "script": "deploy/scripts/verify-vercel-ingress.mjs",
+        "bypass_env": "VERCEL_AUTOMATION_BYPASS_SECRET",
+        "default_scope": "canonical-only",
+        "browser_scope_flag": "--include-browser"
+      },
       "ingress_routes": {
         "/mcp": "https://x.aetherica.workers.dev",
         "/.well-known/oauth-protected-resource/mcp": "https://x.aetherica.workers.dev",

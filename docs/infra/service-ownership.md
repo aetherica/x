@@ -20,7 +20,7 @@ OAuth tokens, account identifiers or production data to this file or to any issu
 | Shared auth/account database | Supabase Postgres `rigor.x`, private schema `rigorx_private` | Shared durable OAuth/account state for Cloudflare and Render. Owner snapshots stay separate. A database outage fails both hosts closed; this is not active-active HA. |
 | Identity providers | Google OAuth and GitHub OAuth | Existing integrations; ChatGPT/OpenAI OAuth is optional and separate from API inference |
 | External model inference | Host model (Claude/ChatGPT) calling MCP | No mandatory OpenAI API key or paid inference in the product path |
-| Railway and Vercel | Parked / ingress only | No production dependency; no paid plan or resource without owner approval. Vercel's `browser/api/ingress.ts` is an allowlisted reverse proxy to the Cloudflare and Render issuers, not an independent MCP runtime or owner store; SSO stays enabled. See [Deployment matrix](deployment-matrix.md). |
+| Railway and Vercel | Parked / ingress only | No production dependency; no paid plan or resource without owner approval. Vercel's `browser/api/ingress.ts` is an allowlisted reverse proxy to the Cloudflare and Render issuers, not an independent MCP runtime or owner store; SSO stays enabled. `deploy/scripts/verify-vercel-ingress.mjs` is a read-only verifier. See [Deployment matrix](deployment-matrix.md) and the [Vercel ingress runbook](vercel-ingress-runbook.md). |
 
 ## 2. Secret-name inventory (names only)
 
@@ -51,6 +51,12 @@ gated resource), `AETHERICA_BROWSER_PROVIDER_ORDER`, `AETHERICA_BROWSER_EGRESS_M
 `WEB_CONCURRENCY` (must be `1` when Browser MCP is enabled). Vercel's
 `AETHERICA_INGRESS_PROBE_RENDER` (default `false`) controls whether the ingress health report wakes
 the free Render service; it never changes proxying.
+
+**Vercel verification (optional, not a production secret):** `VERCEL_AUTOMATION_BYPASS_SECRET` is
+a Vercel Deployment Protection bypass value used only by the read-only
+`deploy/scripts/verify-vercel-ingress.mjs` check or an equivalent authenticated session. It is not
+a runtime dependency, is never committed, and is never printed by the verifier. The Vercel project
+holds no OAuth client, token, owner store or Browser activation secret.
 
 ## 3. Zero-cost ceilings (hard limits, not targets)
 

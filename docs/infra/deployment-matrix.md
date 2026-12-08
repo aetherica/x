@@ -102,6 +102,27 @@ SSO remains in front of the deployment until the ingress is tested and an owner 
 A READY Vercel build is not evidence that the proxy is live or that either upstream accepted a real
 OAuth client.
 
+### Read-only ingress verification
+
+`deploy/scripts/verify-vercel-ingress.mjs` checks an existing deployment without deploying or
+mutating anything. It reads `/health`, `/version` and the canonical protected-resource metadata,
+and optionally the gated Browser metadata plus one unauthenticated `POST /browser-mcp` that must
+return `401`. It never sends an access token and never prints the optional Vercel automation-bypass
+value. `browser/.env.example` records the only non-secret Vercel setting
+(`AETHERICA_INGRESS_PROBE_RENDER`); the bypass value belongs only in a local shell or CI secret
+store as `VERCEL_AUTOMATION_BYPASS_SECRET`.
+
+```bash
+node deploy/scripts/verify-vercel-ingress.mjs \
+  --url "https://<vercel-deployment-or-domain>" \
+  --expected-sha "$(git rev-parse HEAD)"
+```
+
+`--include-browser` is opt-in because it wakes the free Render service. A `PASS` proves the ingress
+contract and identity response, not a completed OAuth client sign-in or a real browser session.
+Full setup, activation boundaries and current owner actions are in the
+[Vercel ingress runbook](vercel-ingress-runbook.md).
+
 ## Live evidence
 
 Audit base was `7af2bccf14caa5c11e15781dd3e25a69fcd55447`; reconciliation commits are `fb279f9`
@@ -131,6 +152,20 @@ The verifier reports `Release identity synchronized: no` at this snapshot becaus
 Cloudflare tag `3e2d74087bdc` differs from main `b038b77d4fa2`. Cloudflare and Render health
 endpoints are green; that is precisely why health alone is not used as a synchronization claim.
 
+### 2026-12-08 read-only recheck
+
+- Render `https://x-8xah.onrender.com`: `/health` and `/version` returned HTTP 200, tag
+  `3cd608756b64`, matching `main` commit `3cd6087`.
+- Cloudflare `https://x.aetherica.workers.dev`: `/health` and `/version` returned HTTP 200, tag
+  `ad13c01c41d9`. Healthy, but behind current `main`.
+- Vercel `https://x-lk6yxij5r-adrenalinaaurelia-7691.vercel.app` (GitHub deployment
+  `8386472397`, commit `3cd608756b64`): the deployment reports success, but `/health` and
+  `/version` return HTTP 401 `Protected by Vercel Authentication`. The older
+  `https://x-bwuw38u1o-adrenalinaaurelia-7691.vercel.app` returns HTTP 302 to the same protection.
+  The ingress is not verified from an unauthenticated client. Use
+  `deploy/scripts/verify-vercel-ingress.mjs` with an owner-approved bypass value, or verify through
+  an authenticated Vercel session.
+
 ## Release and evidence commands
 
 Validate the contract offline (no network, no secrets):
@@ -158,6 +193,20 @@ node deploy/scripts/verify-release-manifest.mjs --manifest deploy/release-manife
 The read-only `.github/workflows/deployment-identity.yml` workflow runs the strict check on a daily
 schedule (canonical Cloudflare only) and on manual dispatch with optional `include_staging`. It
 opens or updates one issue on drift. It does not deploy anything.
+
+Verify an existing Vercel ingress deployment without deploying. The default scope is canonical
+Cloudflare only; `--include-browser` also checks the gated Render resource and wakes the free
+service:
+
+```bash
+node deploy/scripts/verify-vercel-ingress.mjs \
+  --url "https://<vercel-deployment-or-domain>" \
+  --expected-sha "$(git rev-parse HEAD)"
+```
+
+The read-only `.github/workflows/deployment-contract.yml` workflow runs the manifest validator,
+the release-manifest tests and the Vercel ingress tests on changes to the deployment contract. It
+has no deploy step and no secret input.
 
 ## Sign-in failure of 2026-12-07 (fixed in source, not deployed)
 

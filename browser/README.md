@@ -6,6 +6,8 @@ Aetherica Browser is designed as a standalone capability that can be connected t
 
 The authenticated hosted Browser MCP is deployed at `https://x-8xah.onrender.com/browser-mcp`. Its OAuth resource is `https://x-8xah.onrender.com/.well-known/oauth-protected-resource/browser-mcp`; the authorization server metadata is `https://x-8xah.onrender.com/.well-known/oauth-authorization-server`. Connect it as a separate MCP resource because it has a dedicated OAuth audience and browser operation scopes. The existing RIGOR-X `/mcp` endpoint remains separate and unchanged. ChatGPT client/connector acceptance and real-browser tool smoke tests remain release gates. General users should not need Termux, Node, Firefox, GeckoDriver, or a local server.
 
+The Vercel project rooted at `browser/` exposes the same gated `/browser-mcp` path as an alternate ingress to Render. It is not a second issuer or audience: clients must follow the Render protected-resource metadata and authorize with the Render issuer. Use the Vercel URL when direct access to Render is blocked; it does not make Browser MCP independent of Render and it does not activate Browser tools.
+
 Architecture and feasibility: [Cross-AI Browser MCP](../engineering/ai-system/25-CROSS-AI-BROWSER-MCP.md).
 
 ## Current implementation
@@ -36,7 +38,22 @@ client or token store; clients authorize directly with each upstream issuer. It 
 challenges, metadata, request bodies and streaming responses pass through unchanged; cookies,
 `Host`, forwarding headers and hop-by-hop headers are stripped. Vercel SSO must remain enabled until
 the ingress has been tested on a preview deployment. See
-[the deployment matrix](../docs/infra/deployment-matrix.md).
+[the deployment matrix](../docs/infra/deployment-matrix.md) and the
+[Vercel ingress runbook](../docs/infra/vercel-ingress-runbook.md).
+
+Verify an existing deployment without deploying or exposing the optional bypass value:
+
+```bash
+node deploy/scripts/verify-vercel-ingress.mjs \
+  --url "https://<vercel-deployment-or-domain>" \
+  --expected-sha "$(git rev-parse HEAD)"
+```
+
+The default scope checks the canonical Cloudflare path only. `--include-browser` also checks the
+gated Render metadata and one unauthenticated `POST /browser-mcp` that must return `401`; it wakes
+the free Render service. Vercel cannot host the browser runtime, activate Browser tools or become a
+second OAuth audience. Browser clients must follow the protected-resource metadata to the Render
+issuer; the `BROWSER_GATEWAY_SECRET` activation remains a Render-and-Cloudflare operation.
 
 Render Browser MCP remains a separate OAuth resource. Cloudflare and Render can share PostgreSQL
 OAuth KV/account records, but owner snapshots remain Cloudflare Durable Object vs `PgOwnerStore`,

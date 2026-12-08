@@ -244,6 +244,19 @@ export async function validateManifest(manifest, options = {}) {
     if (vercel.root_directory !== "browser") fail(errors, "vercel-project root_directory must remain browser");
     if (vercel.ingress_canonical_issuer !== canonical?.oauth_issuer) fail(errors, "vercel-project ingress_canonical_issuer must equal canonical.oauth_issuer");
     if (vercel.ingress_browser_mcp_gated !== true) fail(errors, "vercel-project must mark its Browser MCP ingress as gated");
+    const verification = vercel.ingress_verification;
+    if (!verification || typeof verification !== "object" || Array.isArray(verification)) {
+      fail(errors, "vercel-project ingress_verification is required");
+    } else {
+      if (verification.mode !== "read-only") fail(errors, "vercel-project ingress_verification.mode must be read-only");
+      if (verification.script !== "deploy/scripts/verify-vercel-ingress.mjs") fail(errors, "vercel-project ingress_verification.script must be deploy/scripts/verify-vercel-ingress.mjs");
+      if (verification.bypass_env !== "VERCEL_AUTOMATION_BYPASS_SECRET") fail(errors, "vercel-project ingress_verification.bypass_env must be VERCEL_AUTOMATION_BYPASS_SECRET");
+      if (verification.default_scope !== "canonical-only") fail(errors, "vercel-project ingress_verification.default_scope must be canonical-only");
+      if (verification.browser_scope_flag !== "--include-browser") fail(errors, "vercel-project ingress_verification.browser_scope_flag must be --include-browser");
+      if (typeof verification.script === "string" && !(await exists(join(repoRoot, verification.script)))) {
+        fail(errors, `vercel-project ingress verification script does not exist: ${verification.script}`);
+      }
+    }
     const routes = vercel.ingress_routes && typeof vercel.ingress_routes === "object" ? vercel.ingress_routes : {};
     const expectedRoutes = {
       "/mcp": canonical?.oauth_issuer,
