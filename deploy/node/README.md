@@ -229,6 +229,15 @@ as the default and legacy-grant resource, preserving older clients that omit the
 `resource` parameter. Tokens are validated for the exact resource audience; a RIGOR-X token is not
 accepted by Browser MCP, and a Browser MCP token is not accepted by RIGOR-X.
 
+The same browser tools can also be exposed through the canonical `/mcp` endpoint, so the existing
+`@Aetherica` connector sees both `rigorx_*` and `aetherica_browser_*` tools. This is off by default
+and requires a signed service bridge from Cloudflare to this Node service. Set
+`AETHERICA_BROWSER_BRIDGE_ENABLED=true` and `AETHERICA_BROWSER_BRIDGE_SECRET` (at least 32 bytes,
+supplied only by the runtime secret manager) together with `AETHERICA_BROWSER_MCP_ENABLED=true`.
+The internal route `POST /internal/browser-bridge` is mounted only in that case; it is not a public
+MCP endpoint. Owner identity and scopes come from the signed request and the `/mcp` OAuth context,
+never from tool arguments. See `engineering/ai-system/33-BROWSER-SAME-PLUGIN-RUNBOOK.md`.
+
 In the canonical deployment matrix, Render Browser MCP is an explicitly **gated secondary
 resource**, not a canonical issuer or failover. The canonical issuer and core resource are
 `https://x.aetherica.workers.dev` and `/mcp`. Vercel proxies `/browser-mcp` to this Node runtime but
@@ -256,6 +265,9 @@ Enable-time requirements (startup fails otherwise):
 | `AETHERICA_BROWSER_ACTION_TIMEOUT_MS` | `45000` (1000–120000) |
 | `AETHERICA_BROWSER_RECONCILE_INTERVAL_MS` | `60000` (5000–3600000) |
 | `AETHERICA_BROWSER_ARTIFACT_RETENTION_MS` | `900000` (60000–86400000) |
+| `AETHERICA_BROWSER_BRIDGE_ENABLED` | `false` (default) or `true`; same-plugin `/mcp` exposure |
+| `AETHERICA_BROWSER_BRIDGE_SECRET` | at least 32 bytes when the bridge is enabled; runtime secret only |
+| `AETHERICA_BROWSER_BRIDGE_MAX_SKEW_SECONDS` | `30` (5–120) |
 | `HYPERBROWSER_API_KEY` | optional provider credentials |
 
 Lifecycle: session rows carry an expiry and are reaped (provider stop + row delete); expiries and

@@ -1,4 +1,5 @@
 import { BrowserScopeError, type BrowserToolRegistry } from "./tool-registry.ts";
+import { BROWSER_ACCESS_SCOPE } from "./tool-definitions.ts";
 import { BrowserProviderError } from "../providers/contract.ts";
 import { BrowserActionTimeoutError } from "../providers/runtime.ts";
 
@@ -128,22 +129,13 @@ export class BrowserMcpHttpTransport {
         case "tools/call": {
           if(typeof params.name!=="string") return rpcError(rpc.id??null,-32602,"tools/call requires a tool name.");
           const args=params.arguments&&typeof params.arguments==="object"&&!Array.isArray(params.arguments)?params.arguments as Record<string,unknown>:{};
-          result=toolResult(await this.registry.call({ownerId:ownerId,scopes:scopes},params.name,args));
+          result=await this.dispatchTool(ownerId,scopes,params.name,args);
           break;
         }
         default: return rpcError(rpc.id??null,-32601,"Method not found");
       }
       return json({jsonrpc:"2.0",id:rpc.id??null,result});
     } catch(error) {
-      if(error instanceof BrowserScopeError) {
-        const metadata=this.resourceUri.replace(/\/browser-mcp$/,"/.well-known/oauth-protected-resource/browser-mcp");
-        const challenge=`Bearer resource_metadata="${metadata}", error="insufficient_scope", error_description="Additional authorization is required for this browser operation.", scope="browser:access ${error.scope}"`;
-        return json({jsonrpc:"2.0",id:rpc.id??null,result:{
-          content:[{type:"text",text:`Additional authorization required: ${error.scope}.`}],
-          _meta:{"mcp/www_authenticate":[challenge]},
-          isError:true
-        }});
-      }
       if(rpc.method==="tools/call") {
         // Provider and timeout errors have deliberately sanitized messages. Do not echo arbitrary
         // Playwright, filesystem or transport exceptions: they can contain local paths or capability URLs.
@@ -153,6 +145,39 @@ export class BrowserMcpHttpTransport {
         return json({jsonrpc:"2.0",id:rpc.id??null,result:{content:[{type:"text",text:message}],isError:true}});
       }
       return rpcError(rpc.id??null,-32603,"Internal error");
+    }
+  }
+
+  /**
+   * In-process handoff used by the same-plugin `/mcp` bridge. The caller must already have verified
+   * the owner and scopes; this method performs the same scope enforcement and error sanitization as
+   * the public Browser MCP transport.
+   */
+  async callTool(ownerId:string, scopes:readonly string[], name:string, args:Record<string,unknown> = {}):Promise<Record<string,unknown>> {
+    if(typeof ownerId!=="string" || !ownerId || ownerId.length>256) throw new Error("Verified OAuth owner identity is required.");
+    return this.dispatchTool(ownerId,scopes,name,args);
+  }
+
+  private async dispatchTool(ownerId:string, scopes:readonly string[], name:string, args:Record<string,unknown>):Promise<Record<string,unknown>> {
+    try {
+      return toolResult(await this.registry.call({ownerId:ownerId,scopes:scopes},name,args));
+    } catch(error) {
+      if(error instanceof BrowserScopeError) {
+        const metadata=this.resourceUri.replace(/\/browser-mcp$/,"/.well-known/oauth-protected-resource/browser-mcp");
+        const required=error.scope===BROWSER_ACCESS_SCOPE?BROWSER_ACCESS_SCOPE:`${BROWSER_ACCESS_SCOPE} ${error.scope}`;
+        const challenge=`Bearer resource_metadata="${metadata}", error="insufficient_scope", error_description="Additional authorization is required for this browser operation.", scope="${required}"`;
+        return {
+          content:[{type:"text",text:`Additional authorization required: ${error.scope}.`}],
+          _meta:{"mcp/www_authenticate":[challenge]},
+          isError:true
+        };
+      }
+      // Provider and timeout errors have deliberately sanitized messages. Do not echo arbitrary
+      // Playwright, filesystem or transport exceptions: they can contain local paths or capability URLs.
+      const message=error instanceof BrowserProviderError||error instanceof BrowserActionTimeoutError
+        ? error.message
+        : "Browser action failed; inspect the session state and retry if appropriate.";
+      return {content:[{type:"text",text:message}],isError:true};
     }
   }
 

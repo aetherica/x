@@ -33,6 +33,15 @@ export interface BrowserMcpSettings {
 	env: BrowserMcpEnvironment;
 }
 
+export interface BrowserBridgeSettings {
+	/** Default off. When false the internal bridge route is not mounted. */
+	enabled: boolean;
+	/** Shared HMAC secret from the runtime secret manager; null when the bridge is disabled. */
+	secret: string | null;
+	/** Accepted clock skew for the signed service request. */
+	maxSkewSeconds: number;
+}
+
 export interface NodeConfig {
 	/** The public origin clients use (scheme://host[:port]); every request URL and OAuth URL is built on it. */
 	origin: string;
@@ -52,6 +61,8 @@ export interface NodeConfig {
 	torSocksUrl: string | null;
 	/** Hosted Browser MCP is opt-in and disabled on existing deployments. */
 	browserMcp: BrowserMcpSettings;
+	/** Signed same-plugin `/mcp` -> Browser service bridge. Default off. */
+	browserBridge: BrowserBridgeSettings;
 	warnings: string[];
 }
 
@@ -172,6 +183,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 	if (enabled && !localFirefox && !proxyServer) {
 		throw new ConfigError("HYPERBROWSER_PROXY_SERVER is required when the Hyperbrowser provider is enabled");
 	}
+	const bridgeFlag = (env.AETHERICA_BROWSER_BRIDGE_ENABLED ?? "false").trim().toLowerCase();
+	if (!["true", "false", "1", "0"].includes(bridgeFlag)) throw new ConfigError("AETHERICA_BROWSER_BRIDGE_ENABLED must be true, false, 1 or 0");
+	const bridgeEnabled = bridgeFlag === "true" || bridgeFlag === "1";
+	let bridgeSecret: string | null = null;
+	let bridgeMaxSkewSeconds = 30;
+	if (bridgeEnabled) {
+		if (!enabled) throw new ConfigError("AETHERICA_BROWSER_BRIDGE_ENABLED requires AETHERICA_BROWSER_MCP_ENABLED=true: the bridge has no browser runtime to call");
+		bridgeSecret = env.AETHERICA_BROWSER_BRIDGE_SECRET ?? "";
+		if (Buffer.byteLength(bridgeSecret, "utf8") < 32) {
+			throw new ConfigError("AETHERICA_BROWSER_BRIDGE_SECRET is required with AETHERICA_BROWSER_BRIDGE_ENABLED=true and must be at least 32 bytes");
+		}
+		bridgeMaxSkewSeconds = int(env, "AETHERICA_BROWSER_BRIDGE_MAX_SKEW_SECONDS", 30, 5, 120);
+	}
+	const browserBridge: BrowserBridgeSettings = { enabled: bridgeEnabled, secret: bridgeSecret, maxSkewSeconds: bridgeMaxSkewSeconds };
 	const browserMcp: BrowserMcpSettings = {
 		enabled,
 		replicas,
@@ -196,7 +221,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeConfig {
 			...(browserEgress ? { AETHERICA_BROWSER_PROVIDER_EGRESS: browserEgress } : {}),
 		},
 	};
-	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, warnings };
+	return { origin, host, port, dataDir, shutdownGraceMs, maxBodyBytes, production, version, appVars, storage, torSocksUrl, browserMcp, browserBridge, warnings };
 }
 
 function storageSettings(env: NodeJS.ProcessEnv, production: boolean, warnings: string[]): StorageSettings {

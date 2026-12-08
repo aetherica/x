@@ -13,7 +13,7 @@
 // the same code on every host.
 
 import { EngineError, HostEngine } from "./engine.ts";
-import { SERVER_VERSION, handleHttp, type EngineBackend } from "./mcp.ts";
+import { SERVER_VERSION, handleHttp, type BrowserToolBridge, type EngineBackend } from "./mcp.ts";
 import { buildProvider, type AuthEnv } from "./auth.ts";
 import { runSourceCheck, sharedRegistry } from "./source.ts";
 import { runVerifyClaim } from "./claim.ts";
@@ -44,6 +44,12 @@ export interface Platform<Env extends AppEnv> {
 	fetcher: typeof fetch;
 	/** Authenticated Browser MCP handler; present only in an explicitly enabled Node runtime. */
 	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
+	/**
+	 * Browser tools for the same `/mcp` endpoint. Cloudflare returns a signed service bridge to the
+	 * Node browser service; Node returns an in-process bridge. Absent means browser tools are not
+	 * listed or callable on `/mcp`.
+	 */
+	browserBridge?: (env: Env, origin: string) => BrowserToolBridge | undefined;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }
@@ -77,7 +83,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 		return { server: SERVER_VERSION, engine_protocol: PROTOCOL_VERSION, gate: GATE_VERSION, worker_version_id: v?.id ?? null, worker_version_tag: v?.tag ?? null, worker_version_timestamp: v?.timestamp ?? null };
 	}
 
-	function backend(env: Env, rid: string): EngineBackend {
+	function backend(env: Env, rid: string, browser?: BrowserToolBridge): EngineBackend {
 		const { policy } = policyFromEnv(env);
 		const registry = sharedRegistry(policy);
 		async function run(ownerId: string, operation: string, args: JsonObject): Promise<JsonObject> {
@@ -103,18 +109,22 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			resolveCommands: (text) => localEngine.resolveCommands(text),
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
+			...(browser ? { browser } : {}),
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
 		};
 	}
 
-	async function serveMcp(request: Request, env: Env, owner: string): Promise<Response> {
+	async function serveMcp(request: Request, env: Env, owner: string, scopes: readonly string[] = []): Promise<Response> {
 		const rid = crypto.randomUUID();
 		const t0 = Date.now();
 		let response: Response;
 		try {
-			response = await handleHttp(request, backend(env, rid), owner);
+			// Owner is always the authenticated OAuth subject. Browser tools are only reachable when
+			// the platform supplies a bridge; scopes come from the validated token, never the client.
+			const browser = owner ? platform.browserBridge?.(env, new URL(request.url).origin) : undefined;
+			response = await handleHttp(request, backend(env, rid, browser), owner, scopes);
 		} catch (e) {
 			console.error(JSON.stringify({ evt: "rigorx_error", rid, error: e instanceof Error ? e.stack ?? e.message : String(e), version: tag(env) }));
 			response = Response.json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error", data: { request_id: rid } } }, { status: 500 });
@@ -150,7 +160,8 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 	return {
 		async fetch(request: Request, env: Env, ctx: RequestContext): Promise<Response> {
 			const url = new URL(request.url);
-			const response = await buildProvider<Env>(url.origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp }).fetch(request, env, ctx as ExecutionContext);
+			const browserBridge = platform.browserBridge?.(env, url.origin);
+			const response = await buildProvider<Env>(url.origin, serveMcp, { call: ownerCall, extra: extraRoutes, browserMcp: platform.browserMcp, browserBridge: Boolean(browserBridge) }).fetch(request, env, ctx as ExecutionContext);
 			// OAuth protocol telemetry: record method, path and status only; never log query strings,
 			// authorization codes, state, tokens, client secrets or request bodies.
 			if (url.pathname === "/authorize" || url.pathname === "/token" || url.pathname === "/register" || url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/oauth-")) {

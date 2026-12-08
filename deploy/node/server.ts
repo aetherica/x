@@ -32,6 +32,10 @@ import { createTorFetch } from "./tor-fetch.ts";
 import { pgAccountsDb, sqliteAccountsDb } from "./accounts-db.ts";
 import { storageErrorHint } from "./pg-config.ts";
 import type { SqlDatabase } from "../cloudflare-ts/src/accounts.ts";
+import { BridgeAuthError, SqliteBridgeNonceStore, verifyBridgeRequest } from "../../browser/hosted/bridge.ts";
+import { BRIDGE_PATH } from "../../browser/hosted/bridge-protocol.ts";
+import { createInProcessBrowserBridge } from "../../browser/hosted/in-process-bridge.ts";
+import type { BrowserToolBridge } from "../cloudflare-ts/src/mcp.ts";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../cloudflare-ts/public/", import.meta.url));
 /** The paths the Worker's asset layer serves before the application (wrangler.jsonc run_worker_first). */
@@ -130,7 +134,10 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 	const { owners, pool, accounts } = opened;
 
 	let browserService: { registry: unknown; close(): void } | null = null;
-	let browserTransport: { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> } | null = null;
+	let browserTransport: {
+		fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response>;
+		callTool(ownerId: string, scopes: readonly string[], name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+	} | null = null;
 	if (config.browserMcp.enabled) {
 		const serviceModulePath = "../../browser/hosted/service.ts";
 		const transportModulePath = "../../browser/hosted/http-mcp.ts";
@@ -138,7 +145,10 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 			createHostedBrowserService(options: { dataDir: string; env: Record<string, string | undefined>; replicas: number }): Promise<{ registry: unknown; close(): void }>;
 		};
 		const transportModule = await import(transportModulePath) as {
-			BrowserMcpHttpTransport: new (options: { registry: any; resourceUri: string; verifyToken: (token: string, audience: string) => Promise<null> }) => { fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response> };
+			BrowserMcpHttpTransport: new (options: { registry: any; resourceUri: string; verifyToken: (token: string, audience: string) => Promise<null> }) => {
+				fetchAuthenticated(request: Request, ownerId: string, scopes: readonly string[]): Promise<Response>;
+				callTool(ownerId: string, scopes: readonly string[], name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+			};
 		};
 		browserService = await serviceModule.createHostedBrowserService({
 			dataDir: join(config.dataDir, "browser"),
@@ -156,11 +166,42 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 		? (request: Request, _env: NodeEnv, owner: string, scopes: readonly string[]) => browserTransport!.fetchAuthenticated(request, owner, scopes)
 		: undefined;
 
+	let bridgeNonceStore: SqliteBridgeNonceStore | null = null;
+	let bridgeHandler: ((request: Request, rawBody: Uint8Array) => Promise<Response>) | null = null;
+	if (browserTransport && config.browserBridge.enabled && config.browserBridge.secret) {
+		const transport = browserTransport;
+		const secret = config.browserBridge.secret;
+		bridgeNonceStore = new SqliteBridgeNonceStore(join(config.dataDir, "browser-bridge.sqlite"));
+		const nonceStore = bridgeNonceStore;
+		bridgeHandler = async (request, rawBody) => {
+			try {
+				const verified = await verifyBridgeRequest(request, rawBody, {
+					secret,
+					maxSkewSeconds: config.browserBridge.maxSkewSeconds,
+					nonceStore,
+				});
+				const result = await transport.callTool(verified.owner, verified.scopes, verified.tool, verified.arguments);
+				return Response.json({ ok: true, result }, { headers: { "cache-control": "no-store" } });
+			} catch (error) {
+				if (error instanceof BridgeAuthError) {
+					return Response.json(
+						{ error: error.code, ...(error.requiredScopes ? { required: error.requiredScopes } : {}) },
+						{ status: error.status, headers: { "cache-control": "no-store" } },
+					);
+				}
+				// No transport detail, path, signature or secret is returned to the caller.
+				log("aetherica_browser_bridge_error", { error: error instanceof Error ? error.name : "error" });
+				return Response.json({ error: "bridge_failed" }, { status: 502, headers: { "cache-control": "no-store" } });
+			}
+		};
+	}
+
 	const platform: Platform<NodeEnv> = {
 		callOwner: async (_env, key, ownerId, operation, payloadJson) => owners.call(key, ownerId, operation, payloadJson),
 		version: () => config.version,
 		fetcher: deps.fetcher ?? createGuardedFetch(),
 		...(browserMcpHandler ? { browserMcp: browserMcpHandler } : {}),
+		...(bridgeHandler ? { browserBridge: (_env: NodeEnv, origin: string) => createInProcessBrowserBridge(browserTransport!, `${origin}/.well-known/oauth-protected-resource/mcp`) as unknown as BrowserToolBridge } : {}),
 		...(deps.overlayFetcher ?? config.torSocksUrl ? { overlayFetcher: deps.overlayFetcher ?? createTorFetch(config.torSocksUrl!) } : {}),
 	};
 	const app = createApp<NodeEnv>(platform);
@@ -207,6 +248,15 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 			else headers.set(k, v);
 		}
 		const request = new Request(url, { method: req.method, headers, body: body && body.length ? body : null });
+		if (url.pathname === BRIDGE_PATH) {
+			if (!bridgeHandler) {
+				res.writeHead(404, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ error: "not_found" }));
+				return;
+			}
+			const response = await bridgeHandler(request, body ?? new Uint8Array());
+			await writeResponse(res, response);
+			return;
+		}
 		const ctx: RequestContext = {
 			waitUntil(p) {
 				pending.add(p);
@@ -243,6 +293,7 @@ export async function startServer(config: NodeConfig, deps: { fetcher?: typeof f
 		server.closeAllConnections();
 		await closed;
 		clearInterval(purge);
+		bridgeNonceStore?.close();
 		browserService?.close();
 		owners.close();
 		accounts.close?.();
