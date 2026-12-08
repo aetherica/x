@@ -23,10 +23,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - name: Install temporary type-check dependencies
-        run: npm install --no-save typescript@5.9.3 @types/node@22 playwright-core@1.56.1
-      - name: Type-check browser implementation
-        run: npx tsc -p browser/tsconfig.json
+      - name: Install type-check dependencies from the lockfile
+        run: npm ci --prefix browser --ignore-scripts --no-audit --no-fund
+      - name: Type-check production sources (tests excluded)
+        run: npx --prefix browser tsc -p browser/tsconfig.json
+      - name: Type-check production sources and tests
+        run: npx --prefix browser tsc -p browser/tsconfig.test.json
       - name: Check shell entrypoints
         run: |
           bash -n browser/install-termux.sh

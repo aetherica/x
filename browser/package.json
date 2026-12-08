@@ -11,12 +11,19 @@
     "aetherica-browser": "./cli.mjs"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "test": "node --no-warnings --experimental-strip-types --test core/*.test.ts egress/*.test.ts geckodriver/*.test.ts providers/*.test.ts routing/*.test.ts sessions/*.test.ts hosted/*.test.ts api/*.test.ts",
     "start": "node --experimental-strip-types server.ts",
-    "typecheck": "npx tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "typecheck:prod": "tsc -p tsconfig.json",
+    "typecheck:test": "tsc -p tsconfig.test.json"
   },
   "license": "MIT",
   "dependencies": {
-    "playwright-core": "^1.56.1"
+    "playwright-core": "1.56.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
   }
 }

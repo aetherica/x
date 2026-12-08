@@ -18,9 +18,11 @@
     "providers/**/*.ts",
     "routing/**/*.ts",
     "server.ts",
-    "server.test.ts",
     "sessions/**/*.ts",
     "hosted/**/*.ts",
     "api/**/*.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts"
   ]
 }
