@@ -67,7 +67,7 @@ jobs:
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title Deployment identity drift" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             echo "Existing open identity drift issue: #$existing"
-            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Identity check still failing in run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Expected $GITHUB_SHA; see the step summary for the observed tags. Do not put secrets in this issue."
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Identity check still failing in run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Expected $GITHUB_SHA; see the step summary for the observed tags and the optional Vercel ingress result. Do not put secrets in this issue."
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "Deployment identity drift ${{ github.run_id }}" --body "This issue was created by the repository's automated deployment identity check. A deployed component is healthy but is not on the expected main commit, or the manifest/identity contract is invalid. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} and the run's step summary. Do not put secrets in this issue."
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Deployment identity drift ${{ github.run_id }}" --body "This issue was created by the repository's automated deployment identity check. A deployed component is healthy but is not on the expected main commit, the manifest/identity contract is invalid, or an optional Vercel ingress check failed. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} and the run's step summary. Do not put secrets in this issue."
           fi
