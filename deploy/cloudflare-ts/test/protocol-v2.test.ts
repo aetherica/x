@@ -254,13 +254,13 @@ test("Test A (brief §11): nine named competitors, one without its own evidence,
 test("coverage: every requirement answered once, must-requirements met, should-requirements disclosed", () => {
 	const h = harness();
 	const r = toValidate(h, "L02_STANDARD", [req("R1"), req("R2", { importance: "should" })]);
-	const v1 = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]] }, { id: "R9", met: true, evidence_ids: [r.ev[1]] }]) as any).result;
+	const v1 = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!] }, { id: "R9", met: true, evidence_ids: [r.ev[1]!] }]) as any).result;
 	assert.deepEqual(check(v1, "requirements_covered").detail, ["R9 is not a registered requirement", "R2 is not answered"]);
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "answer the registered requirements only" });
-	const v2 = (r.verify([{ id: "R1", met: false, evidence_ids: [] }, { id: "R2", met: true, evidence_ids: [r.ev[1]] }]) as any).result;
+	const v2 = (r.verify([{ id: "R1", met: false, evidence_ids: [] }, { id: "R2", met: true, evidence_ids: [r.ev[1]!] }]) as any).result;
 	assert.equal(check(v2, "must_requirements_met").passed, false);
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "R1 is now met with its source" });
-	const v3 = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]] }, { id: "R2", met: "partial", evidence_ids: [r.ev[1]] }]) as any).result;
+	const v3 = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!] }, { id: "R2", met: "partial", evidence_ids: [r.ev[1]!] }]) as any).result;
 	assert.equal(v3.passed, true);
 	assert.deepEqual(v3.requires.unmet_requirements, ["R2"]);
 	const undisclosed = r.submit("DELIVER", {}) as any;
@@ -274,11 +274,11 @@ test("all requirements met with own evidence: COMPLETED; unresolved failed actio
 	const h = harness();
 	const r = toValidate(h, "L02_STANDARD", [req("R1"), req("R2")]);
 	const failed = h.ok("report_action", { run_id: r.id, tool_name: "bash", status: "FAILED" }).action_id;
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]] }, { id: "R2", met: true, evidence_ids: [r.ev[1]] }]) as any).result;
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!] }, { id: "R2", met: true, evidence_ids: [r.ev[1]!] }]) as any).result;
 	assert.deepEqual(check(v, "no_unresolved_failed_actions").detail, [failed]);
 	h.ok("report_action", { run_id: r.id, tool_name: "bash", status: "EXECUTED", resolves: failed });
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "the failed action was fixed and re-run" });
-	const ok = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]] }, { id: "R2", met: true, evidence_ids: [r.ev[1]] }]) as any).result;
+	const ok = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!] }, { id: "R2", met: true, evidence_ids: [r.ev[1]!] }]) as any).result;
 	assert.equal(ok.passed, true);
 	assert.equal(r.must("DELIVER").status, "COMPLETED");
 	// Each met requirement needs evidence of its own.
@@ -341,7 +341,7 @@ test("L04: the assumptions register is required; unverified assumptions are disc
 function toStress(h: ReturnType<typeof harness>, level: Level = "L05_CRITICAL") {
 	const claims = (ev: string[]) => [{ id: "C1", text: "The main claim rests on two recorded sources", status: "SUPPORTED", evidence_ids: [ev[0]!, ev[1]!], requirement_ids: ["R1"] }];
 	const r = toValidate(h, level, [req("R1")], { claims, assumptions: [] });
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(v.passed, true, JSON.stringify(v.checks.filter((c: any) => !c.passed)));
 	assert.equal(v.current_stage, "STRESS_TEST");
 	return r;
@@ -362,7 +362,7 @@ test("ADR-004: OPTIMIZE returns to VALIDATE at most twice, and an unchanged fing
 	const r = toStress(h);
 	const scenario = { scenarios: [{ id: "S1", requirement_ids: ["R1"], failure_mode: "A new source contradicts the main claim", outcome: "survives" }] };
 	r.must("STRESS_TEST", scenario);
-	const answer = [{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }];
+	const answer = [{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }];
 	const o1 = r.must("OPTIMIZE", { changed: true, result_summary: "Revision one: the recommendation now names the cheaper option." });
 	assert.equal(o1.current_stage, "VALIDATE");
 	assert.equal(o1.optimize.cycles, 1);
@@ -411,20 +411,20 @@ test("L06: unchecked, partially checked, and checked sources are distinguished",
 	const claims = (ev: string[]) => [{ id: "C1", text: "The main claim rests on recorded sources", status: "VERIFIED", evidence_ids: [ev[0]!, ev[1]!], requirement_ids: ["R1"] }];
 	const r = toValidate(h, "L06_HYPER_RIGOROUS", [req("R1")], { claims, assumptions: [] });
 	const refs = ["https://source0.example0.org/doc", "https://source1.example1.org/doc"];
-	let v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	let v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(v.passed, false);
 	assert.deepEqual(check(v, "sources_checked").detail, r.ev.map((id: string) => `R1: ${id} has no current successful engine-created SOURCE_CHECK receipt`));
 	assert.deepEqual(check(v, "independent_sources").detail, ["R1 cites fewer than two checked independent sources (0 independent groups: none)"]);
 
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "check every external source" });
-	recordSourceCheck(h, r.id, r.ev[0], refs[0]);
-	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
-	assert.deepEqual(check(v, "sources_checked").detail, [`R1: ${r.ev[1]} has no current successful engine-created SOURCE_CHECK receipt`]);
+	recordSourceCheck(h, r.id, r.ev[0]!, refs[0]!);
+	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
+	assert.deepEqual(check(v, "sources_checked").detail, [`R1: ${r.ev[1]!} has no current successful engine-created SOURCE_CHECK receipt`]);
 	assert.deepEqual(check(v, "independent_sources").detail, ["R1 cites fewer than two checked independent sources (1 independent group: site:example0.org)"]);
 
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "check the remaining source" });
-	recordSourceCheck(h, r.id, r.ev[1], refs[1]);
-	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	recordSourceCheck(h, r.id, r.ev[1]!, refs[1]!);
+	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(check(v, "sources_checked").passed, true);
 	assert.equal(check(v, "independent_sources").passed, true);
 	assert.equal(check(v, "claim_support_not_independently_established").passed, false);
@@ -438,26 +438,26 @@ test("L06: checked mirrors remain one origin and a later failed re-check invalid
 	const r = toValidate(h, "L06_HYPER_RIGOROUS", [req("R1")], { assumptions: [] });
 	const mirror = r.evidence("https://news.example0.org/other-page");
 	const refs = ["https://source0.example0.org/doc", "https://news.example0.org/other-page"];
-	recordSourceCheck(h, r.id, r.ev[0], refs[0]);
-	recordSourceCheck(h, r.id, mirror, refs[1]);
-	let v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], mirror] }]) as any).result;
+	recordSourceCheck(h, r.id, r.ev[0]!, refs[0]!);
+	recordSourceCheck(h, r.id, mirror, refs[1]!);
+	let v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, mirror] }]) as any).result;
 	assert.equal(check(v, "sources_checked").passed, true);
 	assert.deepEqual(check(v, "independent_sources").detail, ["R1 cites fewer than two checked independent sources (1 independent group: site:example0.org)"]);
 
 	h.ok("reenter", { run_id: r.id, target_stage: "VALIDATE", trigger: "gate_failed", reason: "independent origin count must increase" });
-	recordSourceCheck(h, r.id, r.ev[0], refs[0], new Date().toISOString(), false);
-	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], mirror] }]) as any).result;
+	recordSourceCheck(h, r.id, r.ev[0]!, refs[0]!, new Date().toISOString(), false);
+	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, mirror] }]) as any).result;
 	assert.equal(check(v, "sources_checked").passed, false);
-	assert.ok(check(v, "sources_checked").detail.some((x: string) => x.includes(r.ev[0])));
+	assert.ok(check(v, "sources_checked").detail.some((x: string) => x.includes(r.ev[0]!)));
 });
 
 test("L06: stale source-check receipts do not satisfy a freshness-bounded requirement", () => {
 	const now = new Date("2026-12-09T12:00:00.000Z");
 	const h = harness(() => now);
 	const r = toValidate(h, "L06_HYPER_RIGOROUS", [req("R1", { max_age_days: 1 })], { assumptions: [], as_of: "2026-12-09" });
-	recordSourceCheck(h, r.id, r.ev[0], "https://source0.example0.org/doc", "2026-12-07T12:00:00.000Z");
-	recordSourceCheck(h, r.id, r.ev[1], "https://source1.example1.org/doc", "2026-12-07T12:00:00.000Z");
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	recordSourceCheck(h, r.id, r.ev[0]!, "https://source0.example0.org/doc", "2026-12-07T12:00:00.000Z");
+	recordSourceCheck(h, r.id, r.ev[1]!, "https://source1.example1.org/doc", "2026-12-07T12:00:00.000Z");
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(check(v, "evidence_fresh").passed, true);
 	assert.equal(check(v, "sources_checked").passed, false);
 	assert.equal(check(v, "independent_sources").passed, false);
@@ -486,7 +486,7 @@ test("L06 blocks recorded ambiguities and unverified assumptions", () => {
 		assumptions: [assumption],
 		ambiguities: ["The 115 kW surge may be total peak or additive demand"],
 	});
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(check(v, "query_ambiguities_resolved").passed, false);
 	assert.equal(check(v, "unverified_assumptions_blocked").passed, false);
 	assert.equal(v.passed, false);
@@ -496,7 +496,7 @@ test("L06 verified assumptions need current checked evidence and two independent
 	const h = harness();
 	const assumption = { id: "A1", text: "The 115 kW value is the total surge peak", consequence_if_false: "The generator capacity may be materially undersized", status: "verified" };
 	const r = toValidate(h, "L06_HYPER_RIGOROUS", [req("R1")], { assumptions: (evidenceIds) => [{ ...assumption, evidence_ids: evidenceIds }] });
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(check(v, "assumption_sources_checked").passed, false); // both cited premises are un-checked
 	assert.deepEqual(check(v, "assumption_sources_checked").detail, r.ev.map((id: string) => `assumption A1: ${id} has no current successful engine-created SOURCE_CHECK receipt`));
 	assert.deepEqual(check(v, "assumption_independent_sources").detail, ["assumption A1 has fewer than two checked independent origins (0)"]);
@@ -508,8 +508,8 @@ test("changing requirements means re-entering CLASSIFY, and it is recorded as a 
 	h.ok("reenter", { run_id: r.id, target_stage: "CLASSIFY", trigger: "scope_change", reason: "the user narrowed the question" });
 	r.must("CLASSIFY", classify("L02_STANDARD", [req("R1", { text: "A narrower requirement that the user asked for" })]));
 	r.must("PLAN", { operations: [{ id: "op1", capability: "web_search", depends_on: [], completion_condition: "The narrower answer is sourced" }] });
-	r.must("EXECUTE", { operations: [{ id: "op1", status: "done", evidence_ids: [r.ev[0]] }] });
-	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]] }]) as any).result;
+	r.must("EXECUTE", { operations: [{ id: "op1", status: "done", evidence_ids: [r.ev[0]!] }] });
+	const v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!] }]) as any).result;
 	assert.equal(v.ledger.requirement_revisions, 1);
 	const d = r.must("DELIVER");
 	assert.equal(d.status, "DELIVERED_WITH_LIMITATIONS");
