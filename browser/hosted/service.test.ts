@@ -14,7 +14,7 @@ test("hosted service composes registry and durable store without starting provid
   const dir=await mkdtemp(join(tmpdir(),"aetherica-hosted-browser-"));
   const service=await createHostedBrowserService({dataDir:dir,env:EGRESS});
   try {
-    assert.equal(service.registry.list().length,10);
+    assert.equal(service.registry.list().length,11);
     assert.deepEqual(service.providers.health().map(x=>x.status),["missing_credentials"]);
     assert.deepEqual(await service.store.listByOwner("owner-a"),[]);
   } finally {
@@ -33,7 +33,7 @@ test("hosted service composes the local Firefox/Tor provider without external br
   try {
     assert.deepEqual(service.providers.health().map(x=>x.provider),["geckodriver"]);
     assert.deepEqual(service.providers.health().map(x=>x.status),["configured"]);
-    assert.equal(service.registry.list().length,10);
+    assert.equal(service.registry.list().length,11);
   } finally { service.close(); await rm(dir,{recursive:true,force:true}); }
 });
 
@@ -58,7 +58,7 @@ test("hosted service starts the enforceable loopback egress proxy for local Fire
     assert.match(service.egressProxyUrl??"",/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.deepEqual(service.providers.health().map(x=>x.provider),["geckodriver"]);
     assert.deepEqual(service.providers.health().map(x=>x.status),["configured"]);
-    assert.equal(service.registry.list().length,10);
+    assert.equal(service.registry.list().length,11);
   } finally {
     service.close();
     await new Promise(resolve=>setTimeout(resolve,50));

@@ -480,7 +480,7 @@ function defaultHandler(origin: string, call: OwnerCall | null, extra: ExtraRout
 	};
 }
 
-type McpServe<Env> = (request: Request, env: Env, owner: string) => Promise<Response>;
+type McpServe<Env> = (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 /** Dependencies supplied by the platform adapter. */
 export interface ProviderDeps<Env extends AuthEnv = AuthEnv> {
 	call?: OwnerCall;
@@ -488,6 +488,8 @@ export interface ProviderDeps<Env extends AuthEnv = AuthEnv> {
 	fetcher?: typeof fetch;
 	/** Present only when the hosted Browser MCP runtime is explicitly enabled by the Node host. */
 	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
+	/** Browser tools are exposed through `/mcp` (in-process or via the signed service bridge). */
+	browserBridge?: boolean;
 }
 interface RoutedOAuthHandler<Env> {
 	fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response>;
@@ -523,6 +525,9 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 	const mcpResource = `${origin}/mcp`;
 	const browserResource = `${origin}/browser-mcp`;
 	const resources = deps.browserMcp ? [mcpResource, browserResource] : [mcpResource];
+	// Browser scopes are advertised when browser tools are reachable from this issuer, either
+	// through the standalone resource or through the same `/mcp` endpoint.
+	const browserScopesEnabled = Boolean(deps.browserMcp || deps.browserBridge);
 	const authorizationServer = new OAuthAuthorizationServer<Env>({
 		issuer: origin,
 		resources,
@@ -534,7 +539,7 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 		clientRegistrationEndpoint: "/register",
 		// offline_access was historically available. Browser MCP has one admission scope plus an
 		// operation scope per class of browser action; every tool needs its operation scope.
-		...(deps.browserMcp ? { scopesSupported: ["browser:access", "browser:read", "browser:write", "browser:submit", "offline_access"] } : {}),
+		...(browserScopesEnabled ? { scopesSupported: ["browser:access", "browser:read", "browser:write", "browser:submit", "offline_access"] } : {}),
 		clientIdMetadataDocumentEnabled: true,
 	});
 
@@ -543,12 +548,15 @@ export function buildProvider<Env extends AuthEnv>(origin: string, serveMcp: Mcp
 
 	const rigorxResource = new OAuthResourceServer<Env, AuthProps>({
 		resourceMetadata: { resource: mcpResource, authorization_servers: [origin], resource_name: "Aetherica" },
+		// Advertised so a connector requests the minimal browser scopes; enforcement happens per
+		// browser tool. RIGOR-X tools keep working without them.
+		...(deps.browserBridge ? { requiredScopes: ["browser:access", "browser:read"] } : {}),
 		validateToken,
 		handler: {
 			fetch(request, env, ctx) {
 				const owner = ctx.props?.owner;
 				if (typeof owner !== "string" || !owner) return Response.json({ error: "Authenticated owner context unavailable." }, { status: 500, headers: { "Cache-Control": "no-store" } });
-				return serveMcp(request, env, owner);
+				return serveMcp(request, env, owner, ctx.auth.scope);
 			},
 		},
 	});

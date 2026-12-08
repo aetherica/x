@@ -21,6 +21,8 @@ import { createApp, type AppEnv } from "./app.ts";
 import { isSuspended } from "./index-helpers.ts";
 import { createWorkerPg, requireHyperdrive, type HyperdriveBinding, type WorkerPg } from "./pg-worker.ts";
 import { migrateLegacyOAuthKv, OAUTH_KV_MIGRATION_MARKER, type LegacyKv } from "./oauth-kv-migration.ts";
+import { createBrowserBridgeClient, loadBrowserBridgeConfig } from "./browser-bridge.ts";
+import type { BrowserToolBridge } from "./mcp.ts";
 export { isSuspended };
 
 export interface Env extends AppEnv, LimitVars {
@@ -78,7 +80,32 @@ export class OwnerRuns extends DurableObject<Env> {
 	}
 }
 
+const browserBridges = new Map<string, { key: string; bridge: BrowserToolBridge | null }>();
+
+/**
+ * Resolve the same-plugin browser bridge once per isolate/origin. A partial or invalid
+ * configuration is logged without the secret and leaves browser tools absent (fail closed).
+ */
+function browserBridgeFor(env: Env, origin: string): BrowserToolBridge | undefined {
+        const key = [
+                env.AETHERICA_BROWSER_BRIDGE_ENABLED ?? "",
+                env.AETHERICA_BROWSER_BRIDGE_URL ?? "",
+                env.AETHERICA_BROWSER_BRIDGE_SECRET ? "secret-set" : "secret-unset",
+                env.AETHERICA_BROWSER_BRIDGE_TIMEOUT_MS ?? "",
+        ].join("|");
+        const cached = browserBridges.get(origin);
+        if (cached?.key === key) return cached.bridge ?? undefined;
+        const result = loadBrowserBridgeConfig(env, origin);
+        if (result.error) {
+                console.error(JSON.stringify({ evt: "rigorx_browser_bridge_config", outcome: "disabled", error: result.error }));
+        }
+        const bridge = result.config ? createBrowserBridgeClient(result.config) : null;
+        browserBridges.set(origin, { key, bridge });
+        return bridge ?? undefined;
+}
+
 const app = createApp<Env>({
+	browserBridge: (env, origin) => browserBridgeFor(env, origin),
 	// One Durable Object per owner, named by the SHA-256 of the owner ID.
 	callOwner: (env, key, ownerId, operation, payloadJson) => env.OWNER_RUNS.get(env.OWNER_RUNS.idFromName(key)).call(ownerId, operation, payloadJson),
 	version: (env) => env.CF_VERSION_METADATA,

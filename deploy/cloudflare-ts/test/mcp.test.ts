@@ -102,3 +102,50 @@ test("deleting a topic is the user's job on the account page, not a tool action"
 	assert.equal((r!.result as any).isError, true);
 	assert.match((r!.result as any).content[0].text, /^USER_ACTION_REQUIRED: .*https:\/\/example\.test\/account$/);
 });
+
+test("browser tools are listed and dispatched through /mcp only when the platform supplies a bridge", async () => {
+        const calls: Array<{ owner: string; scopes: readonly string[]; name: string; args: Record<string, unknown> }> = [];
+        const bridged: EngineBackend = {
+                ...localBackend(),
+                browser: {
+                        call: async (owner, scopes, name, args) => {
+                                calls.push({ owner, scopes, name, args });
+                                return { content: [{ type: "image", data: "cG5n", mimeType: "image/png" }], isError: false };
+                        },
+                },
+        };
+        const list = await handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, bridged, null);
+        const names = (list!.result as any).tools.map((t: { name: string }) => t.name);
+        assert.ok(names.includes("rigorx_route"));
+        assert.ok(names.includes("aetherica_browser_open"));
+        assert.ok(names.includes("aetherica_browser_screenshot"));
+        const open = (list!.result as any).tools.find((t: { name: string }) => t.name === "aetherica_browser_open");
+        assert.deepEqual(open.securitySchemes, [{ type: "oauth2", scopes: ["browser:access", "browser:read"] }]);
+        assert.equal(open.annotations.openWorldHint, true);
+
+        const anonymous = await handleMessage(call(2, "aetherica_browser_open", { url: "https://example.com" }), bridged, null);
+        assert.match((anonymous!.result as any).content[0].text, /^AUTH_REQUIRED/);
+        assert.equal(calls.length, 0);
+
+        const result = await handleMessage(call(3, "aetherica_browser_open", { url: "https://example.com" }), bridged, "google:owner", "https://x.example", ["browser:access", "browser:read"]);
+        assert.equal((result!.result as any).content[0].type, "image");
+        assert.deepEqual(calls.at(-1), { owner: "google:owner", scopes: ["browser:access", "browser:read"], name: "aetherica_browser_open", args: { url: "https://example.com" } });
+
+        // The same name is not a RIGOR-X tool and is unknown when no browser bridge is configured.
+        const noBridge = await handleMessage(call(4, "aetherica_browser_open", { url: "https://example.com" }), localBackend(), "google:owner");
+        assert.equal((noBridge!.error as any).code, -32602);
+});
+
+test("browser tool results (including scope challenges) are returned unchanged by /mcp dispatch", async () => {
+        const challenge = {
+                content: [{ type: "text", text: "Additional authorization required: browser:write." }],
+                _meta: { "mcp/www_authenticate": ['Bearer resource_metadata="https://x.example/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="browser:access browser:write"'] },
+                isError: true,
+        };
+        const bridged: EngineBackend = {
+                ...localBackend(),
+                browser: { call: async () => challenge },
+        };
+        const result = await handleMessage(call(5, "aetherica_browser_write", { session_id: "x", selector: "input", text: "y" }), bridged, "google:owner", undefined, ["browser:access", "browser:read"]);
+        assert.deepEqual(result!.result, challenge);
+});

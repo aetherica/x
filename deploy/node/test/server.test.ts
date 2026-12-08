@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { connect } from "node:net";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { issueToken, mcp, startTestServer, tool } from "./helpers.ts";
+import { issueToken, mcp, startTestServer, testConfig, tool } from "./helpers.ts";
+import { signBridgeRequest } from "../../cloudflare-ts/src/browser-bridge.ts";
+import { BRIDGE_PATH } from "../../../browser/hosted/bridge-protocol.ts";
 
 const srv = await startTestServer();
 const base = srv.url;
@@ -188,7 +190,7 @@ test("Browser MCP is a separate OAuth resource with a dedicated scope and no cro
 		const browserOk = await fetch(`${base}/browser-mcp`, { method: "POST", headers: headers(browserToken), body: rpc });
 		assert.equal(browserOk.status, 200);
 		const browserBody = await browserOk.json() as { result?: { tools?: unknown[] } };
-		assert.equal(browserBody.result?.tools?.length, 10);
+		assert.equal(browserBody.result?.tools?.length, 11);
 
 		const coreToBrowser = await fetch(`${base}/browser-mcp`, { method: "POST", headers: headers(coreToken), body: rpc });
 		assert.equal(coreToBrowser.status, 401);
@@ -256,8 +258,103 @@ test("Browser MCP mounts the local Firefox managed-proxy boundary without launch
                 });
                 assert.equal(listed.status, 200);
                 const body = await listed.json() as { result?: { tools?: unknown[] } };
-                assert.equal(body.result?.tools?.length, 10);
+                assert.equal(body.result?.tools?.length, 11);
         } finally {
                 await browser.shutdown("managed proxy browser test");
+        }
+});
+
+const BROWSER_BRIDGE_SECRET = "bridge-test-secret-that-is-at-least-32-bytes";
+
+const browserBridgeEnv = {
+        AETHERICA_BROWSER_MCP_ENABLED: "true",
+        AETHERICA_BROWSER_PROVIDER_EGRESS: "restricted-public-only",
+        AETHERICA_BROWSER_PROVIDER_ORDER: "hyperbrowser",
+        HYPERBROWSER_PROXY_SERVER: "https://egress.example:8443",
+        HYPERBROWSER_PROXY_USERNAME: "ci-user",
+        HYPERBROWSER_PROXY_PASSWORD: "ci-not-a-secret",
+        AETHERICA_BROWSER_BRIDGE_ENABLED: "true",
+        AETHERICA_BROWSER_BRIDGE_SECRET: BROWSER_BRIDGE_SECRET,
+};
+
+test("same-plugin /mcp lists browser tools and dispatches them with token scopes", async () => {
+        const browser = await startTestServer(browserBridgeEnv);
+        try {
+                const token = await issueToken(browser, "same-plugin-owner", { resource: `${browser.url}/mcp`, scope: ["browser:access", "browser:read"] });
+                const list = await mcp(browser.url, token, "tools/list");
+                const names = (list.body.result.tools as Array<{ name: string }>).map((t) => t.name);
+                assert.ok(names.includes("rigorx_route"));
+                assert.ok(names.includes("aetherica_browser_open"));
+                assert.ok(names.includes("aetherica_browser_screenshot"));
+
+                // A random handle reaches owner-scoped resolution; no provider session is created or billed.
+                const read = await mcp(browser.url, token, "tools/call", { name: "aetherica_browser_read", arguments: { session_id: "00000000-0000-4000-8000-000000000000" } });
+                assert.equal(read.body.result.isError, true);
+                assert.match(read.body.result.content[0].text, /not found/i);
+
+                // A core token still sees the tools but receives the /mcp scope challenge, not a silent grant.
+                const core = await issueToken(browser, "core-only-owner", { resource: `${browser.url}/mcp` });
+                const denied = await mcp(browser.url, core, "tools/call", { name: "aetherica_browser_read", arguments: { session_id: "00000000-0000-4000-8000-000000000000" } });
+                assert.equal(denied.body.result.isError, true);
+                assert.match(denied.body.result._meta["mcp/www_authenticate"][0], /oauth-protected-resource\/mcp/);
+                assert.match(denied.body.result._meta["mcp/www_authenticate"][0], /scope="browser:access"/);
+
+                // A /browser-mcp token is still not accepted at /mcp.
+                const browserToken = await issueToken(browser, "browser-audience-owner", { resource: `${browser.url}/browser-mcp`, scope: ["browser:access", "browser:read"] });
+                assert.equal((await mcp(browser.url, browserToken, "tools/list")).status, 401);
+        } finally {
+                await browser.shutdown("same-plugin /mcp test");
+        }
+});
+
+test("the internal browser bridge authenticates the signed request and rejects replay/tampering", async () => {
+        const browser = await startTestServer(browserBridgeEnv);
+        try {
+                const config = { bridgeOrigin: browser.url, secret: BROWSER_BRIDGE_SECRET, timeoutMs: 5000, resourceMetadataUrl: `${browser.url}/.well-known/oauth-protected-resource/mcp` };
+                const signed = await signBridgeRequest(config, {
+                        owner: "google:bridge-owner",
+                        scopes: ["browser:access", "browser:read"],
+                        tool: "aetherica_browser_read",
+                        arguments: { session_id: "00000000-0000-4000-8000-000000000000" },
+                });
+                const send = (body = signed.body, headers: Record<string, string> = signed.headers) => fetch(`${browser.url}${BRIDGE_PATH}`, { method: "POST", headers, body });
+
+                const ok = await send();
+                assert.equal(ok.status, 200);
+                const okBody = (await ok.json()) as { ok: boolean; result: { isError: boolean; content: Array<{ text: string }> } };
+                assert.equal(okBody.ok, true);
+                assert.equal(okBody.result.isError, true);
+                assert.match(okBody.result.content[0]!.text, /not found/i);
+
+                const replay = await send();
+                assert.equal(replay.status, 401);
+                assert.equal(((await replay.json()) as { error: string }).error, "replayed_nonce");
+
+                const tamperedBody = signed.body.replace("00000000-0000-4000-8000-000000000000", "11111111-1111-4111-8111-111111111111");
+                const tampered = await send(tamperedBody);
+                assert.equal(tampered.status, 401);
+                assert.equal(((await tampered.json()) as { error: string }).error, "invalid_signature");
+
+                const unsigned = await fetch(`${browser.url}${BRIDGE_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: signed.body });
+                assert.equal(unsigned.status, 400);
+                assert.equal(((await unsigned.json()) as { error: string }).error, "invalid_request");
+        } finally {
+                await browser.shutdown("bridge auth test");
+        }
+});
+
+test("the internal browser bridge is not mounted when disabled and config is fail-closed", async () => {
+        assert.throws(() => testConfig({ ...browserBridgeEnv, AETHERICA_BROWSER_BRIDGE_SECRET: "" }), /AETHERICA_BROWSER_BRIDGE_SECRET/);
+        const browser = await startTestServer({ ...browserBridgeEnv, AETHERICA_BROWSER_BRIDGE_ENABLED: "false" });
+        try {
+                const response = await fetch(`${browser.url}${BRIDGE_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+                assert.equal(response.status, 404);
+                // Without the bridge flag, /mcp does not expose browser tools either.
+                const token = await issueToken(browser, "no-bridge-owner", { resource: `${browser.url}/mcp`, scope: ["browser:access", "browser:read"] });
+                const list = await mcp(browser.url, token, "tools/list");
+                const names = (list.body.result.tools as Array<{ name: string }>).map((t) => t.name);
+                assert.equal(names.includes("aetherica_browser_open"), false);
+        } finally {
+                await browser.shutdown("bridge disabled test");
         }
 });
