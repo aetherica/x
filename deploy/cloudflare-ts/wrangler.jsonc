@@ -34,7 +34,7 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			"id": "00000000-0000-0000-0000-000000000000"
+			"id": "c43c4e7c879247dc8de024698c97a7ca"
 		}
 	],
 	// OAUTH_KV is kept declared for rollback only and is not used for auth after the shared
