@@ -79,6 +79,20 @@ test("the canonical MCP exposes Browser tools only when its authenticated gatewa
 	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: "12345678-1234-1234-1234-123456789012" } }]);
 });
 
+test("Browser gateway failures are sanitized before returning to the MCP caller", async () => {
+	const b: EngineBackend = {
+		...localBackend(),
+		browserCall: async () => { throw new Error("private upstream credential must not leak"); },
+	};
+	const result = await handleMessage(call(33, "aetherica_browser_read", {
+		session_id: "12345678-1234-1234-1234-123456789012",
+	}), b, "google:owner");
+	const response = (result!.result as any);
+	assert.equal(response.isError, true);
+	assert.equal(response.content[0].text, "Browser gateway request failed or the Browser runtime is unavailable.");
+	assert.doesNotMatch(response.content[0].text, /private upstream credential/);
+});
+
 test("anonymous callers get stateless tools only; owners run the engine", async () => {
 	const b = localBackend();
 	const routed = await handleMessage(call(1, "rigorx_route", { task: "Debug this code" }), b, null);
