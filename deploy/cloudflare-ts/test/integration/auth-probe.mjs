@@ -129,7 +129,7 @@ try {
 		assert.equal(v.headers.get("cache-control"), "no-store");
 		const j = await v.json();
 		assert.equal(j.engine_protocol, "2.0.0");
-		assert.equal(j.gate, "2.1.0");
+		assert.equal(j.gate, "2.2.0");
 		assert.equal(j.config_rejected, 1); // RIGORX_RETRY_MAX_ATTEMPTS=99 is outside 1..5
 		assert.match(j.resilience_policy, /^[0-9a-f]{8}$/);
 		const h = await (await fetch(`${base}/health`)).json();
