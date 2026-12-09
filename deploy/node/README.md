@@ -267,9 +267,9 @@ never assumed healthy.
 
 **Egress, local Firefox (`AETHERICA_BROWSER_EGRESS_MODE=managed-proxy`):** the Node runtime starts
 an in-process forward proxy bound to `127.0.0.1` and configures Firefox to use it for every HTTP(S)
-request. The proxy resolves each name once, refuses every answer that is not globally routable IPv4,
-and connects to the verified address; it refuses loopback, RFC1918, link-local, cloud metadata,
-reserved ranges, mixed public/private answers and all IPv6. Firefox cannot bypass it: manual proxy
+request. The proxy resolves each name once, ignores IPv6 answers, rejects non-public IPv4 answers,
+and connects only to a verified public IPv4 address; IPv6-only hosts remain blocked. It also refuses
+loopback, RFC1918, link-local, cloud metadata, reserved ranges and mixed public/private IPv4 answers. Firefox cannot bypass it: manual proxy
 for HTTP, HTTPS and FTP, empty bypass list, localhost hijacked into the proxy,
 `failover_direct=false`, and HTTP/3/QUIC, WebRTC, DNS prefetch, predictor and speculative
 connections disabled. Redirects and subresources re-enter the same proxy. Tor mode

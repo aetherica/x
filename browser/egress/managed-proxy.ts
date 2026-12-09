@@ -154,10 +154,11 @@ export class ManagedEgressProxy {
   }
 
   /**
-   * Authorize one destination. All resolved answers must be globally routable IPv4; any IPv6
-   * answer (including a public one) is refused because the provider policy is IPv4-only.
+   * Authorize a destination and return every verified public IPv4 candidate. IPv6 answers are
+   * ignored and never dialed. Reject the full lookup if any IPv4 answer is non-public, so a mixed
+   * public/private DNS response cannot be used to hide an unsafe destination.
    */
-  private async authorize(host: string, port: number): Promise<{ address: string; port: number }> {
+  private async authorize(host: string, port: number): Promise<{ addresses: string[]; port: number }> {
     if (!ALLOWED_PORTS.has(port)) throw new EgressDeniedError("destination port is not permitted");
     const shared = await this.shared;
     const target = normalizedHost(host);
@@ -168,7 +169,7 @@ export class ManagedEgressProxy {
       if (v4) {
         const blocked = shared.blockedIPv4(v4);
         if (blocked) throw new EgressDeniedError(`destination is not public (${blocked})`);
-        return { address: target, port };
+        return { addresses: [target], port };
       }
       if (shared.parseIPv6(target)) throw new EgressDeniedError("IPv6 destinations are not permitted");
       throw new EgressDeniedError("invalid destination address");
@@ -187,25 +188,40 @@ export class ManagedEgressProxy {
     }
     if (!addresses.length) throw new EgressDeniedError("destination did not resolve");
 
+    const publicIPv4: string[] = [];
     for (const address of addresses) {
+      // Dual-stack names are common. Ignore AAAA records; all actual connections stay pinned to
+      // a verified public A record, and IPv6-only destinations still fail closed below.
+      if (shared.parseIPv6(address)) continue;
       const v4 = shared.parseIPv4(address);
-      if (!v4) {
-        if (shared.parseIPv6(address)) throw new EgressDeniedError("destination resolves to an IPv6 address");
-        throw new EgressDeniedError("destination resolved to a non-IP address");
-      }
+      if (!v4) throw new EgressDeniedError("destination resolved to a non-IP address");
       const blocked = shared.blockedIPv4(v4);
       if (blocked) throw new EgressDeniedError(`destination resolves to a non-public address (${blocked})`);
+      publicIPv4.push(address);
     }
-    return { address: addresses[0]!, port };
+    if (!publicIPv4.length) throw new EgressDeniedError("destination has no permitted public IPv4 address");
+    return { addresses: [...new Set(publicIPv4)], port };
   }
 
-  private async connectPinned(target: { address: string; port: number }): Promise<Socket> {
-    const socket = this.dial(target.address, target.port);
-    await withTimeout(new Promise<void>((resolve, reject) => {
-      socket.once("connect", resolve);
-      socket.once("error", reject);
-    }), this.connectTimeoutMs, "destination connection timed out");
-    return socket;
+  /** Try verified A records in resolver order. A failed IP never triggers a second DNS lookup. */
+  private async connectPinned(target: { addresses: string[]; port: number }): Promise<Socket> {
+    for (const address of target.addresses) {
+      let socket: Socket | undefined;
+      try {
+        socket = this.dial(address, target.port);
+        await withTimeout(new Promise<void>((resolve, reject) => {
+          const connected = () => { socket.off("error", failed); resolve(); };
+          const failed = (error: Error) => { socket.off("connect", connected); reject(error); };
+          socket.once("connect", connected);
+          socket.once("error", failed);
+        }), this.connectTimeoutMs, "destination connection timed out");
+        return socket!;
+      } catch {
+        // A timed-out socket could connect later. Destroy it before trying the next pinned IP.
+        try { socket?.destroy(); } catch { /* ignore cleanup errors */ }
+      }
+    }
+    throw new EgressDeniedError("all verified destination addresses failed to connect");
   }
 
   private refuseResponse(response: ServerResponse, reason: string): void {
@@ -227,7 +243,7 @@ export class ManagedEgressProxy {
     let target: { host: string; port: number };
     try { target = parseAuthority(request.url ?? ""); }
     catch (error) { this.refuseTunnel(socket, error instanceof Error ? error.message : "invalid authority"); return; }
-    let pinned: { address: string; port: number };
+    let pinned: { addresses: string[]; port: number };
     try { pinned = await this.authorize(target.host, target.port); }
     catch (error) { this.refuseTunnel(socket, error instanceof Error ? error.message : "destination refused"); return; }
 
@@ -258,7 +274,7 @@ export class ManagedEgressProxy {
     try { url = new URL(raw); } catch { this.refuseResponse(response, "malformed destination URL"); return; }
     if (url.protocol !== "http:") { this.refuseResponse(response, "only http absolute-form requests are permitted"); return; }
     const port = Number(url.port || "80");
-    let pinned: { address: string; port: number };
+    let pinned: { addresses: string[]; port: number };
     try { pinned = await this.authorize(url.hostname, port); }
     catch (error) {
       const reason = error instanceof Error ? error.message : "destination refused";
@@ -277,7 +293,7 @@ export class ManagedEgressProxy {
     const agent = new Agent({ keepAlive: false });
     agent.createConnection = (() => pinnedSocket) as typeof agent.createConnection;
     const outbound = httpRequest({
-      host: pinned.address,
+      host: url.hostname,
       port: pinned.port,
       method: request.method,
       path: url.pathname + url.search,

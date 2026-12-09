@@ -182,13 +182,13 @@ test("managed proxy denies private and IPv6 IP literals before DNS", async () =>
   } finally { await proxy.close(); }
 });
 
-test("managed proxy fails closed on empty, error, non-IP, mixed public/private and IPv6 DNS answers", async () => {
+test("managed proxy fails closed on empty, error, non-IP, mixed public/private and IPv6-only DNS answers", async () => {
   const cases: Array<() => Promise<string[]>> = [
     async () => [],
     async () => { throw new Error("dns down"); },
     async () => ["not-an-address"],
     async () => [PUBLIC, "10.0.0.1"],
-    async () => [PUBLIC, "2606:4700:4700::1111"],
+    async () => ["2606:4700:4700::1111"],
   ];
   for (const resolver of cases) {
     let dials = 0;

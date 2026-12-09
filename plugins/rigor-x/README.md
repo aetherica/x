@@ -6,20 +6,19 @@ A portable hybrid Plugin package for the RIGOR-X control-plane engine.
 
 - `plugin.json`: portable Agent Plugins manifest with OpenAI presentation metadata.
 - `.codex-plugin/plugin.json`: Codex compatibility manifest.
-- `mcp.json` and `.mcp.json`: portable and Codex MCP connection declarations for the RIGOR-X and Browser MCP servers.
+- `mcp.json` and `.mcp.json`: portable and Codex MCP connection declarations for the canonical Aetherica MCP endpoint.
 - `skills/`: focused workflows for structured runs, evidence research, unit-aware computation, and topic memory.
 - `assets/`: self-contained light/dark SVG brand marks and a compact square composer icon.
 
 ## Remote connection
 
-The Plugin connects to two OAuth-protected MCP resources:
+The Plugin connects to one OAuth-protected MCP resource:
 
-- RIGOR-X: `https://x.aetherica.workers.dev/mcp`
-- Browser MCP: `https://x-8xah.onrender.com/browser-mcp` (gated secondary resource; requires a separate resource-scoped authorization)
+- Aetherica: `https://x.aetherica.workers.dev/mcp`
 
-Each resource uses OAuth. Users sign in with Google; every MCP request requires a resource-scoped OAuth access token. No API key or shared bearer token is embedded in this package.
+Users sign in with Google; every MCP request requires an OAuth access token for the canonical Cloudflare resource. Browser tools are exposed through this same MCP connection and routed internally to the Render browser runtime. No second connector or shared bearer token is embedded in this package.
 
-The remote Worker implements the RIGOR-X engine and per-owner storage. The Browser MCP provides isolated remote browser sessions and an interactive live-view panel in compatible ChatGPT MCP Apps hosts. The package does not bundle or redeploy either service. Browser provider sessions may consume provider credits.
+The Cloudflare Worker is the public MCP and OAuth entry point. Render runs the Firefox browser and managed egress proxy. Vercel remains an optional diagnostic ingress and is not on the primary browser request path. The package does not bundle or redeploy these services.
 
 The Browser panel requires a ChatGPT host that renders MCP Apps UI. Custom MCP connections are currently supported on ChatGPT web, not mobile. The panel uses the provider's live view when available and falls back to MCP screenshot controls.
 

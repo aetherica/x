@@ -26,7 +26,7 @@
       "interface": {
         "displayName": "RIGOR-X",
         "shortDescription": "Control rigorous workflows",
-      "longDescription": "RIGOR-X structures multi-stage work, tracks evidence, verifies workflow completeness, performs unit-aware calculations, and manages per-user topic memory. Its companion Browser MCP can open isolated remote browser sessions with a live interactive view in compatible ChatGPT MCP Apps hosts. Browser sessions require a separate resource-scoped OAuth authorization and may consume provider credits. Verification is structural; it does not establish claim truth. The host AI performs work and must report only actions it actually completed.",
+      "longDescription": "RIGOR-X structures multi-stage work, tracks evidence, verifies workflow completeness, performs unit-aware calculations, and manages per-user topic memory. Its browser tools open isolated remote Firefox sessions through the same Aetherica MCP connection, with an interactive panel in compatible ChatGPT MCP Apps hosts. Verification is structural; it does not establish claim truth. The host AI performs work and must report only actions it actually completed.",
         "category": "Productivity",
         "capabilities": [
           "Structure and track multi-stage workflows",

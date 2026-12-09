@@ -2,9 +2,6 @@
   "mcpServers": {
     "rigorx": {
       "url": "https://x.aetherica.workers.dev/mcp"
-    },
-    "browser": {
-      "url": "https://x-8xah.onrender.com/browser-mcp"
     }
   }
 }
