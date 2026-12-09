@@ -44,8 +44,11 @@ export const META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 export const INVALID_PARAMS = -32602;
 export const HEADER_MISMATCH = -32020;
 export const UNSUPPORTED_PROTOCOL_VERSION = -32022;
-/** Tool descriptions change only with a deploy; clients may reuse tools/list and server/discover for an hour. */
-export const LIST_TTL_MS = 3_600_000;
+/**
+ * Stateless MCP cannot send tools/list_changed notifications after a deploy. Keep discovery
+ * cache hints short so hosts refresh deploy-time changes such as secret-gated Browser tools.
+ */
+export const LIST_TTL_MS = 60_000;
 
 export const SERVER_INSTRUCTIONS =
 	"RIGOR-X is a control-plane engine for rigorous multi-step work (engine protocol 2: twelve stages QUERY, " +
