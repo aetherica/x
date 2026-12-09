@@ -76,7 +76,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 
 	function version(env: Env) {
 		const v = platform.version(env);
-		return { server: SERVER_VERSION, engine_protocol: PROTOCOL_VERSION, gate: GATE_VERSION, worker_version_id: v?.id ?? null, worker_version_tag: v?.tag ?? null, worker_version_timestamp: v?.timestamp ?? null };
+		return { server: SERVER_VERSION, engine_protocol: PROTOCOL_VERSION, gate: GATE_VERSION, worker_version_id: v?.id ?? null, worker_version_tag: v?.tag ?? null, worker_version_timestamp: v?.timestamp ?? null, browser_gateway_enabled: platform.browserGatewayEnabled?.(env) ?? false };
 	}
 
 	function backend(env: Env, rid: string): EngineBackend {
