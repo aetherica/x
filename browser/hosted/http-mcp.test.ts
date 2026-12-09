@@ -54,6 +54,8 @@ test("Browser MCP publishes the interactive panel resource and display modes",as
   const resource=(await read.json() as any).result.contents[0];
   assert.equal(resource.mimeType,"text/html;profile=mcp-app");
   assert.match(resource.text,/Interactive browser panel/);
+  for(const id of ["read","click","write","submit"]) assert.match(resource.text,new RegExp('id="'+id+'"'));
+  for(const name of ["aetherica_browser_read","aetherica_browser_click","aetherica_browser_write","aetherica_browser_submit"]) assert.match(resource.text,new RegExp(name));
   const script=resource.text.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script,"browser panel script exists");
   assert.doesNotThrow(()=>new Function(script));
