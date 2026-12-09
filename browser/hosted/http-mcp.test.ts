@@ -43,6 +43,10 @@ test("initialize and tools/list implement stateless MCP JSON-RPC",async()=>{
   assert.deepEqual(listed.securitySchemes,[{type:"oauth2",scopes:["browser:access","browser:read"]}]);
   const createTool=BROWSER_TOOLS.find(t=>t.name==="aetherica_browser_create_session");
   assert.equal(createTool?._meta?.ui && (createTool._meta.ui as any).resourceUri,BROWSER_PANEL_URI);
+  assert.deepEqual((createTool?._meta?.ui as any)?.visibility,["model","app"]);
+  assert.equal(createTool?._meta?.["openai/outputTemplate"],BROWSER_PANEL_URI);
+  assert.equal(createTool?._meta?.["openai/widgetAccessible"],true);
+  assert.deepEqual(createTool?.outputSchema?.required,["sessionId","provider","status","createdAt"]);
 });
 
 test("Browser MCP publishes the interactive panel resource and display modes",async()=>{
@@ -61,6 +65,8 @@ test("Browser MCP publishes the interactive panel resource and display modes",as
   assert.doesNotThrow(()=>new Function(script));
   assert.deepEqual(resource._meta["openai/ui"].availableDisplayModes,["inline","fullscreen","pip"]);
   assert.deepEqual(resource._meta.ui.csp.frameDomains,["https://app.hyperbrowser.ai"]);
+  assert.equal(resource._meta["openai/widgetDomain"],"https://x-8xah.onrender.com");
+  assert.deepEqual(resource._meta["openai/widgetCSP"],{frame_domains:["https://app.hyperbrowser.ai"]});
 });
 
 test("tool result keeps provider live-view capability out of model-visible content",async()=>{

@@ -52,8 +52,12 @@ const BROWSER_RESOURCES=[{
 
 function readBrowserResource(uri:unknown):Record<string,unknown>|null {
   if(uri!==BROWSER_PANEL_URI)return null;
+  const widgetCsp={frameDomains:["https://app.hyperbrowser.ai"]};
   return {contents:[{uri:BROWSER_PANEL_URI,mimeType:BROWSER_PANEL_MIME,text:BROWSER_PANEL_HTML,_meta:{
-    ui:{prefersBorder:false,domain:"https://x-8xah.onrender.com",csp:{frameDomains:["https://app.hyperbrowser.ai"]}},
+    ui:{prefersBorder:false,domain:"https://x-8xah.onrender.com",csp:widgetCsp},
+    "openai/widgetPrefersBorder":false,
+    "openai/widgetDomain":"https://x-8xah.onrender.com",
+    "openai/widgetCSP":{frame_domains:widgetCsp.frameDomains},
     "openai/ui":{availableDisplayModes:["inline","fullscreen","pip"]},
     "openai/widgetDescription":"Interactive remote browser. The embedded live view can watch and control the session; browser actions require the resource scopes already granted to this app.",
   }}]};
