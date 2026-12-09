@@ -36,7 +36,7 @@ test("server/discover advertises versions, tools capability, instructions, cache
 	assert.deepEqual(r.capabilities, { tools: {}, resources: {} });
 	assert.match(r.instructions, /control-plane engine/);
 	assert.equal(r.resultType, "complete");
-	assert.equal(r.ttlMs, 3_600_000);
+	assert.equal(r.ttlMs, 60_000);
 	assert.equal(r.cacheScope, "public");
 	const info = r._meta["io.modelcontextprotocol/serverInfo"];
 	assert.equal(info.name, "rigor-x");
@@ -55,6 +55,7 @@ test("tools/list and tools/call in the stateless era", async () => {
 	assert.equal(list.status, 200);
 	assert.equal(list.body.result.tools.length, 20);
 	assert.equal(list.body.result.resultType, "complete");
+	assert.equal(list.body.result.ttlMs, 60_000);
 	const routed = await send(request("tools/call", { name: "rigorx_route", arguments: { task: "Debug this code" } }, { "Mcp-Name": "rigorx_route" }));
 	assert.equal(routed.status, 200);
 	assert.equal(routed.body.result.structuredContent.profile.intent, "TECHNICAL");
