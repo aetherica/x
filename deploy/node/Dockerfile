@@ -44,6 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tor firefox-esr
     && rm -f /tmp/geckodriver.tar.gz \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
+    NODE_OPTIONS=--max-old-space-size=128 \
     DATA_DIR=/data \
     HOST=0.0.0.0 \
     PORT=8787

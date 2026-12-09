@@ -44,7 +44,7 @@ export type BrowserToolDefinition = {
   _meta?:Record<string,unknown>;
 };
 
-export const BROWSER_PANEL_URI = "ui://aetherica/browser-panel/v1.html";
+export const BROWSER_PANEL_URI = "ui://aetherica/browser-panel/v2.html";
 
 const session = {type:"string",minLength:36,maxLength:36,description:"Opaque session handle returned by create_session."};
 const selector = {type:"string",minLength:1,maxLength:2048};

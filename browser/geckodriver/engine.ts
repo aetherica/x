@@ -120,7 +120,10 @@ export class GeckoDriverEngine implements BrowserEngine {
       "pdfjs.disabled": true,
       // Render Free has a 512 MiB memory cap. Avoid idle Fission prelaunch processes while
       // retaining Firefox's normal per-site process isolation for pages that are opened.
+      "dom.ipc.processPrelaunch.enabled": false,
       "dom.ipc.processPrelaunch.fission.number": 0,
+      "browser.cache.memory.enable": false,
+      "browser.sessionhistory.max_total_viewers": 0,
       ...proxyPrefs
      }
     }
