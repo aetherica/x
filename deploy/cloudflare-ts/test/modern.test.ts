@@ -20,9 +20,12 @@ function request(method: string, params: Record<string, unknown> = {}, headers: 
 		body: JSON.stringify({ jsonrpc: "2.0", id, method, params: { _meta: META, ...params } }),
 	});
 }
-async function send(req: Request, owner: string | null = null) {
-	const r = await handleHttp(req, localBackend(), owner);
+async function sendWith(req: Request, backend: EngineBackend, owner: string | null = null) {
+	const r = await handleHttp(req, backend, owner);
 	return { status: r.status, body: r.status === 202 ? null : ((await r.json()) as any) };
+}
+async function send(req: Request, owner: string | null = null) {
+	return sendWith(req, localBackend(), owner);
 }
 
 test("server/discover advertises versions, tools capability, instructions, cache hints and server info", async () => {
@@ -61,6 +64,38 @@ test("tools/list and tools/call in the stateless era", async () => {
 	assert.equal(anonymous.body.result.isError, true);
 	const owned = await send(request("tools/call", { name: "rigorx_start_run", arguments: { task: "a stateless run" } }, { "Mcp-Name": "rigorx_start_run" }), "google:a");
 	assert.equal(owned.body.result.structuredContent.status, "IN_PROGRESS");
+});
+
+test("stateless tools/list exposes Browser schemas only when the authenticated gateway is wired", async () => {
+	const calls: Array<{ owner: string; tool: string; args: Record<string, unknown> }> = [];
+	const backend: EngineBackend = {
+		...localBackend(),
+		browserCall: async (owner, tool, args) => {
+			calls.push({ owner, tool, args });
+			return { content: [{ type: "text", text: "browser action routed" }], isError: false };
+		},
+	};
+	const listed = await sendWith(request("tools/list"), backend, "google:owner");
+	assert.equal(listed.status, 200);
+	const tools = listed.body.result.tools as any[];
+	const browserTools = tools.filter((tool) => tool.name.startsWith("aetherica_browser_"));
+	assert.equal(browserTools.length, 10);
+	assert.equal(tools.length, 30);
+	assert.equal(browserTools.some((tool) => tool.securitySchemes !== undefined), false);
+	assert.equal(browserTools.find((tool) => tool.name === "aetherica_browser_create_session")._meta["openai/widgetAccessible"], true);
+
+	const sessionId = "12345678-1234-1234-1234-123456789012";
+	const called = await sendWith(
+		request("tools/call", { name: "aetherica_browser_read", arguments: { session_id: sessionId } }, { "Mcp-Name": "aetherica_browser_read" }),
+		backend,
+		"google:owner",
+	);
+	assert.equal(called.status, 200);
+	assert.equal(called.body.result.content[0].text, "browser action routed");
+	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: sessionId } }]);
+
+	const disabled = await send(request("tools/list"));
+	assert.equal(disabled.body.result.tools.length, 20);
 });
 
 test("ladder rung 1: the per-request envelope is required (-32602, HTTP 400)", async () => {

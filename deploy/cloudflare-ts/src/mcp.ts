@@ -206,6 +206,13 @@ function buildToolList(): Json[] {
 	});
 }
 
+/** The Browser schema set is shared by both MCP protocol eras, but only exposed when its gateway is wired. */
+function browserToolList(backend: EngineBackend): Json[] {
+	return backend.browserCall
+		? BROWSER_TOOLS.map(({ securitySchemes: _scopes, ...tool }) => tool as unknown as Json)
+		: [];
+}
+
 // ---------------------------------------------------------------- JSON-RPC
 
 interface RpcRequest { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: unknown }
@@ -261,10 +268,7 @@ export async function handleMessage(message: unknown, backend: EngineBackend, ow
 		case "ping":
 			return rpcResult(m.id, {});
 		case "tools/list": {
-			const browserTools = backend.browserCall
-				? BROWSER_TOOLS.map(({ securitySchemes: _scopes, ...tool }) => tool as unknown as Json)
-				: [];
-			return rpcResult(m.id, { tools: [...toolList(), ...browserTools] });
+			return rpcResult(m.id, { tools: [...toolList(), ...browserToolList(backend)] });
 		}
 		case "resources/list":
 			return rpcResult(m.id, { resources: RESOURCES });
@@ -393,7 +397,7 @@ export async function handleModernMessage(body: Record<string, unknown>, backend
 				resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public",
 			}, origin));
 		case "tools/list":
-			return rpcResult(id, withServerInfo({ tools: toolList(), resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
+			return rpcResult(id, withServerInfo({ tools: [...toolList(), ...browserToolList(backend)], resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
 		case "resources/list":
 			return rpcResult(id, withServerInfo({ resources: RESOURCES, resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
 		case "resources/read": {
