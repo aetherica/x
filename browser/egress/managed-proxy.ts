@@ -206,19 +206,20 @@ export class ManagedEgressProxy {
   /** Try verified A records in resolver order. A failed IP never triggers a second DNS lookup. */
   private async connectPinned(target: { addresses: string[]; port: number }): Promise<Socket> {
     for (const address of target.addresses) {
-      let socket: Socket | undefined;
+      let candidate: Socket | undefined;
       try {
-        socket = this.dial(address, target.port);
+        const socket = this.dial(address, target.port);
+        candidate = socket;
         await withTimeout(new Promise<void>((resolve, reject) => {
           const connected = () => { socket.off("error", failed); resolve(); };
           const failed = (error: Error) => { socket.off("connect", connected); reject(error); };
           socket.once("connect", connected);
           socket.once("error", failed);
         }), this.connectTimeoutMs, "destination connection timed out");
-        return socket!;
+        return socket;
       } catch {
         // A timed-out socket could connect later. Destroy it before trying the next pinned IP.
-        try { socket?.destroy(); } catch { /* ignore cleanup errors */ }
+        try { candidate?.destroy(); } catch { /* ignore cleanup errors */ }
       }
     }
     throw new EgressDeniedError("all verified destination addresses failed to connect");
