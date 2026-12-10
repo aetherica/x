@@ -19,3 +19,13 @@ The reusable Python AgentRuntime, OpenAI-compatible backend, pipeline agent and 
 Production Worker identity, production Postgres/Hyperdrive, production OAuth callbacks, production KV/storage, and release provenance remain X-owned. Lab Worker identity, D1/KV/DO/Workers AI resources, Lab callbacks, migrations, and secrets remain XS-owned. Configuration is never synchronized by blind file copy.
 
 This document intentionally records the public/private policy without disclosing private Lab paths, resource IDs, internal documents, datasets or credentials.
+
+
+## Public-safe reverse contributions from the private Lab — 2026-12-11
+
+Two complementary test-only improvements were reviewed and reverse-ported from XS into the shared public X test suite at commit `d51df6c5e37028b0ad14bc725289fa4e84d899d5`:
+
+- `deploy/cloudflare-ts/test/accounts.test.ts`: sign-in chooser and account sign-in-method UI assertions. Fixtures use synthetic provider IDs and dates; no Lab account, owner identity, secret or private data is included.
+- `deploy/cloudflare-ts/test/sources.test.ts`: regression assertions for the explicit epistemic boundary and claims linked to two current engine-checked independent origins. The underlying implementation is already shared; the tests improve public regression coverage.
+
+Both test files are now byte-identical across X and XS. No XS-only runtime implementation, Lab migration, model/evaluation data, privileged governance, internal runbook or credential was imported into public X. No production deployment was triggered or performed by this test-only reverse port.
