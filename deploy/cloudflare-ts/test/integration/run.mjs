@@ -76,17 +76,33 @@ try {
 		const run = await call(owner, "start_run", { task: "integration quota task" });
 		assert.equal(run.ok, true, JSON.stringify(run));
 		const id = run.result.run_id;
-		// Distinct reasons: an identical re-entry is refused by the loop guard (src/loop.ts) after three repeats,
-		// before the quota is reached, and this test is about the quota.
-		const reasons = ["first look", "second angle", "third source", "fourth check", "fifth pass", "sixth try"];
-		for (let i = 0; i < 5; i++) assert.equal((await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: reasons[i] })).ok, true, `reenter ${i}`);
-		const refused = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "t", reason: reasons[5] });
+		// Keep this quota test independent from the separate repeated re-entry loop guard.
+		// Reusing the same trigger/reason intentionally trips STAGE_CONFLICT before quota is exhausted.
+		for (let i = 0; i < 5; i++) {
+			const result = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: `quota-probe-${i}`, reason: `distinct quota probe ${i}` });
+			assert.equal(result.ok, true, JSON.stringify(result));
+		}
+		const refused = await call(owner, "reenter", { run_id: id, target_stage: "QUERY", trigger: "quota-probe-final", reason: "final distinct quota probe" });
 		assert.equal(refused.code, "QUOTA_EXCEEDED");
 		const usage = await call(owner, "usage");
 		assert.deepEqual(usage.result.calls, { used: 6, limit: 6 });
 		assert.equal((await call(owner, "get_run", { run_id: id })).ok, true);
 		assert.equal((await call(owner, "delete_run", { run_id: id })).ok, true);
 	});
+	await check("repeated re-entry is refused by the loop guard independently of daily quota", async () => {
+		const owner = "google:it-loop-guard";
+		const run = await call(owner, "start_run", { task: "integration loop guard task" });
+		assert.equal(run.ok, true, JSON.stringify(run));
+		const args = { run_id: run.result.run_id, target_stage: "QUERY", trigger: "same-trigger", reason: "same reason repeated intentionally" };
+		for (let i = 0; i < 3; i++) {
+			const result = await call(owner, "reenter", args);
+			assert.equal(result.ok, true, JSON.stringify(result));
+		}
+		const refused = await call(owner, "reenter", args);
+		assert.equal(refused.ok, false, JSON.stringify(refused));
+		assert.equal(refused.code, "STAGE_CONFLICT");
+	});
+
 	await check("list_runs and profile on workerd", async () => {
 		const owner = "google:it-list";
 		for (let i = 0; i < 3; i++) await call(owner, "start_run", { task: `integration list task ${i}` });
