@@ -29,3 +29,10 @@ Two complementary test-only improvements were reviewed and reverse-ported from X
 - `deploy/cloudflare-ts/test/sources.test.ts`: regression assertions for the explicit epistemic boundary and claims linked to two current engine-checked independent origins. The underlying implementation is already shared; the tests improve public regression coverage.
 
 Both test files are now byte-identical across X and XS. No XS-only runtime implementation, Lab migration, model/evaluation data, privileged governance, internal runbook or credential was imported into public X. No production deployment was triggered or performed by this test-only reverse port.
+
+
+A third public-safe reverse contribution was committed to X at `47d10719aab9289183a72daa223ffbb2f37cacef`:
+
+- `deploy/node/test/pg-storage.test.ts`: the Lab's structured owner-storage diagnostic regression assertion was added to the public test suite. It checks a synthetic `rigorx_error` event for the `owner_storage` persist phase; it contains no real owner data or credentials.
+
+The test's underlying diagnostic implementation already exists in the shared X `pg-owners.ts`; the reverse port adds regression coverage only. No Lab-specific runtime, migration, dataset or secret was imported.
