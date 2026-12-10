@@ -141,9 +141,23 @@ t("failure before persistence: nothing saved, the local copy is discarded, the n
 	let fail = true;
 	const s = ownerStore(d.pool, { hooks: { beforePersist: () => { if (fail) { fail = false; throw new Error("network down"); } } } });
 	await op(ownerStore(d.pool), "google:hana", "start_run", task("before"));
-	const r = await op(s, "google:hana", "start_run", task("lost"));
+	const logged: string[] = [];
+	const originalError = console.error;
+	console.error = (...data) => { logged.push(String(data[0])); };
+	let r;
+	try {
+		r = await op(s, "google:hana", "start_run", task("lost"));
+	} finally {
+		console.error = originalError;
+	}
 	assert.equal(r.ok, false);
 	assert.equal(r.code, "STORAGE_UNAVAILABLE");
+	assert.equal(logged.length, 1);
+	const diagnostic = JSON.parse(logged[0]!) as Record<string, unknown>;
+	assert.deepEqual(
+		{ evt: diagnostic.evt, where: diagnostic.where, phase: diagnostic.phase, error: diagnostic.error },
+		{ evt: "rigorx_error", where: "owner_storage", phase: "persist", error: "network down" },
+	);
 	assert.equal((await op(s, "google:hana", "list_runs")).result.runs.length, 1);
 	s.close();
 });
