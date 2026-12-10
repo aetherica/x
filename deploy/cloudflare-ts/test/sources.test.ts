@@ -303,6 +303,11 @@ test("gate: a requirement resting only on DL7 sources, or on a retracted work, i
 	assert.deepEqual(check("cited_sources_not_retracted").detail, [`R1 cites ${paper}, a retracted work`]);
 	assert.deepEqual(check("fringe_corroborated").detail, ["R2 rests only on dark-web or conspiracy/fringe (DL04, DL11) sources: corroborate it from another layer"]);
 	const assessed = ok("assess_sources", { run_id: id });
+	assert.deepEqual(assessed.epistemic_boundary, [
+		"CORROBORATED means two current engine-checked independent origins are linked to the claim; it is not semantic entailment or real-world truth.",
+		"Claim statuses are supplied by the host/model and are not independently adjudicated by this engine.",
+	]);
+	assert.equal(assessed.summary.claims_with_two_checked_origins, assessed.summary.claims_corroborated);
 	assert.equal(assessed.sources.find((x: any) => x.evidence_id === paper).lifecycle.verdict, "REJECTED");
 	assert.equal(assessed.claims.find((x: any) => x.claim_id === "C1").cross_check, "UNDERMINED");
 });

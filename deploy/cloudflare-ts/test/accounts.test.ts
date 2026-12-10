@@ -295,3 +295,22 @@ test("terms page: required checkbox, versioned links, token in the form, decline
 	assert.ok(page.includes('value="decline" formnovalidate'));
 	assert.ok(termsPage({ token: "t", providerLabel: "Google", isNew: false }).includes("Review the updated terms"));
 });
+
+test("pages: one button per enabled sign-in method, a chooser, and sign-in methods on the account page", () => {
+	const opts = [{ id: "google", label: "Google" }, { id: "github", label: "GitHub" }, { id: "openai", label: "ChatGPT" }];
+	const consent = consentPage({ clientName: "Claude", clientDomain: "claude.ai", redirectHost: "claude.ai", redirectIsLoopback: false }, "h", opts);
+	for (const o of opts) assert.ok(consent.includes(`name="provider" value="${o.id}"`), o.id);
+	assert.ok(consent.includes("Continue with GitHub") && consent.includes("Continue with ChatGPT") && consent.includes('value="deny"'));
+	const choice = signInChoicePage("Sign in to your account", "Use any sign-in method.", "/account", opts);
+	assert.ok(choice.includes('href="/account?with=openai"') && choice.includes('href="/account?with=github"'));
+	const acct = accountPage({
+		usage: {}, runs: [], more_runs: false, topics: [], confirmation: "X",
+		identities: [{ provider: "google", label: "Google", since: "2026-11-01T00:00:00Z" }, { provider: "github", label: "GitHub", since: "2026-11-27T00:00:00Z" }],
+		linkable: [{ id: "openai", label: "ChatGPT" }], linking: true,
+	}, "c");
+	assert.ok(acct.includes("Sign-in methods") && acct.includes("since 1 Nov 2026"));
+	assert.ok(acct.includes('value="unlink"') && acct.includes('name="provider" value="github"'));
+	assert.ok(acct.includes('value="link"') && acct.includes("Add sign-in with ChatGPT"));
+	const single = accountPage({ usage: {}, runs: [], more_runs: false, topics: [], confirmation: "X", identities: [{ provider: "google", label: "Google", since: "" }], linkable: [], linking: true }, "c");
+	assert.ok(!single.includes('value="unlink"')); // the only sign-in cannot be removed
+});
