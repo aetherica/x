@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.vercel.json",
-    "test": "node --no-warnings --experimental-strip-types --test core/*.test.ts egress/*.test.ts geckodriver/*.test.ts providers/*.test.ts routing/*.test.ts sessions/*.test.ts hosted/*.test.ts api/*.test.ts",
+    "test": "node --no-warnings --experimental-strip-types --test core/*.test.ts egress/*.test.ts geckodriver/*.test.ts providers/*.test.ts routing/*.test.ts sessions/*.test.ts hosted/*.test.ts api/*.test.ts server.test.ts",
     "start": "node --experimental-strip-types server.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "typecheck:prod": "tsc -p tsconfig.json",
