@@ -7,10 +7,20 @@ on:
       - "deploy/node/docker-entrypoint.sh"
       - "deploy/node/config.ts"
       - "deploy/node/test/browser-config.test.ts"
+      - "deploy/node/server.ts"
+      - "deploy/node/Dockerfile"
+      - "deploy/node/Dockerfile.dockerignore"
+      - "deploy/node/test/server.test.ts"
+      - "deploy/node/test/tor-fetch.test.ts"
       - ".github/workflows/browser-core.yml"
   pull_request:
     paths:
       - "browser/**"
+      - "deploy/node/server.ts"
+      - "deploy/node/Dockerfile"
+      - "deploy/node/Dockerfile.dockerignore"
+      - "deploy/node/test/server.test.ts"
+      - "deploy/node/test/tor-fetch.test.ts"
       - ".github/workflows/browser-core.yml"
   workflow_dispatch:
 permissions:
