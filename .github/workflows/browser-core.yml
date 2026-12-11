@@ -16,6 +16,10 @@ on:
   pull_request:
     paths:
       - "browser/**"
+      - "deploy/node/browser-preflight.mjs"
+      - "deploy/node/docker-entrypoint.sh"
+      - "deploy/node/config.ts"
+      - "deploy/node/test/browser-config.test.ts"
       - "deploy/node/server.ts"
       - "deploy/node/Dockerfile"
       - "deploy/node/Dockerfile.dockerignore"
