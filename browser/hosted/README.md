@@ -1,6 +1,6 @@
 # Hosted Browser MCP — implementation and deployment status
 
-The cross-AI browser implementation is in the public repository `aetherica/x`. The private repository `aetherica/xs` is untouched.
+The cross-AI browser implementation and its public integration notes are maintained in this repository.
 
 ## What exists
 
