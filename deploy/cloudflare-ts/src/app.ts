@@ -34,6 +34,8 @@ export interface VersionInfo {
 export interface AppEnv extends AuthEnv {
 	/** Comma-separated SHA-256 hex prefixes (≥ 16 characters) of suspended owners: every owner-scoped call is refused. */
 	RIGORX_SUSPENDED_OWNERS?: string;
+	/** Keep XR vector memory dormant until its embedding profile is promoted. */
+	XR_VECTOR_MEMORY_ENABLED?: string;
 	[key: string]: unknown;
 }
 
@@ -46,6 +48,8 @@ export interface Platform<Env extends AppEnv> {
 	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 	browserGatewayEnabled?: (env: Env) => boolean;
 	browserCall?: (env: Env, owner: string, tool: string, args: JsonObject) => Promise<JsonObject>;
+	/** Tenant-scoped XR persistent memory; identity is always derived from the authenticated owner. */
+	vectorMemoryCall?: (env: Env, ownerId: string, operation: string, args: JsonObject) => Promise<JsonObject>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }
@@ -100,11 +104,22 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			if (!response.ok) throw new EngineError(response.message, response.code);
 			return response.result;
 		}
+		async function vectorMemory(ownerId: string, operation: string, args: JsonObject): Promise<JsonObject> {
+			const key = await sha256Hex(ownerId);
+			if (isSuspended(env, key)) throw new EngineError("This account is suspended; contact the operator of this server", "ACCOUNT_SUSPENDED");
+			if (env.XR_VECTOR_MEMORY_ENABLED !== "true") throw new EngineError("Persistent vector memory is not enabled on this deployment", "VECTOR_MEMORY_UNAVAILABLE");
+			if (!platform.vectorMemoryCall) throw new EngineError("Vector memory adapter is not configured", "VECTOR_MEMORY_UNAVAILABLE");
+			const t0 = Date.now();
+			const result = await platform.vectorMemoryCall(env, ownerId, operation, args);
+			console.log(JSON.stringify({ evt: "xr_vector_memory", rid, owner: key.slice(0, 12), operation, outcome: "ok", ms: Date.now() - t0, version: tag(env) }));
+			return result;
+		}
 		return {
 			route: (task, args) => localEngine.route(task, args),
 			resolveCommands: (text) => localEngine.resolveCommands(text),
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
+			...(platform.vectorMemoryCall ? { vectorMemoryCall: vectorMemory } : {}),
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
@@ -136,6 +151,8 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 	async function extraRoutes(request: Request, env: AuthEnv): Promise<Response | null> {
 		const e = env as Env;
 		const { pathname } = new URL(request.url);
+		if (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/")) return Response.redirect(new URL("/mcp", request.url), 308);
+		if (pathname === "/.well-known/oauth-protected-resource/browser-mcp") return Response.redirect(new URL("/.well-known/oauth-protected-resource/mcp", request.url), 308);
 		if (pathname === MARKETPLACE_WEBHOOK_PATH) return handleMarketplaceWebhook(request, typeof e.GITHUB_MARKETPLACE_WEBHOOK_SECRET === "string" ? e.GITHUB_MARKETPLACE_WEBHOOK_SECRET : undefined);
 		if (request.method !== "GET") return null;
 		if (pathname === "/version") {

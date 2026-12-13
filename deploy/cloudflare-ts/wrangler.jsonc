@@ -8,7 +8,7 @@
 	"compatibility_date": "2026-09-07",
 	// global_fetch_strictly_public: required by the OAuth provider to fetch Client ID Metadata Documents.
 	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-	"workers_dev": true,
+	"workers_dev": false,
 	// Static assets (2026-11-26): the circular Aetherica icons (/icon-<size>.png, /favicon.ico) are
 	// served by the asset layer without running the Worker (free, cached). Every other path runs
 	// the Worker first, exactly as before, so OAuth navigations (/authorize, the Google callback) and
@@ -37,6 +37,8 @@
 			"id": "c43c4e7c879247dc8de024698c97a7ca"
 		}
 	],
+	// XR is a private implementation service; it is reachable only from this core Worker.
+	"services": [{ "binding": "XR_INTERNAL", "service": "rigorx-xr" }],
 	// OAUTH_KV is kept declared for rollback only and is not used for auth after the shared
 	// adapter is enabled. LEGACY_OAUTH_KV is the one-time migration source; remove it only after
 	// the migration marker is committed in rigorx_private.kv.
@@ -72,7 +74,8 @@
 		"RIGORX_RUNS_PER_DAY": "100",
 		"RIGORX_STORED_RUNS": "500",
 		"RIGORX_BURST_PER_MINUTE": "120",
-		"RIGORX_FETCHES_PER_DAY": "200"
+		"RIGORX_FETCHES_PER_DAY": "200",
+		"XR_VECTOR_MEMORY_ENABLED": "false"
 	},
 	// Version id and tag (the commit SHA prefix, set by scripts/deploy.mjs) for /version and logs.
 	"version_metadata": { "binding": "CF_VERSION_METADATA" },

@@ -33,14 +33,14 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		"rigorx_route", "rigorx_resolve_commands", "rigorx_start_run", "rigorx_get_run", "rigorx_submit_stage",
 		"rigorx_record_evidence", "rigorx_report_action", "rigorx_verify", "rigorx_reenter", "rigorx_cancel_run",
 		"rigorx_list_runs", "rigorx_compute", "rigorx_check_source", "rigorx_verify_claim", "rigorx_assess_sources",
-		"rigorx_memory_topic", "rigorx_memory_write", "rigorx_memory_recall", "rigorx_request_approval", "rigorx_profile",
+		"rigorx_memory_topic", "rigorx_memory_write", "rigorx_memory_recall", "rigorx_vector_memory_write", "rigorx_vector_memory_search", "rigorx_request_approval", "rigorx_profile",
 	]);
 	for (const t of tools) {
 		assert.doesNotMatch(t.title, /RIGOR-X|run|stage|gate|ledger|host|evidence|memory/i, t.name); // plain words in the user-facing title
 		assert.doesNotMatch(t.description, /humou?r/i, t.name);
 	}
 	assert.deepEqual(tools.map((t) => t.name), TOOLS.map((t) => t.name));
-	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_profile"]);
+	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_vector_memory_search", "rigorx_profile"]);
 	const destructive = new Set(["rigorx_cancel_run"]);
 	for (const t of tools) {
 		assert.ok(t.title && t.description, t.name);
@@ -91,6 +91,27 @@ test("Browser gateway failures are sanitized before returning to the MCP caller"
 	assert.equal(response.isError, true);
 	assert.equal(response.content[0].text, "Browser gateway request failed or the Browser runtime is unavailable.");
 	assert.doesNotMatch(response.content[0].text, /private upstream credential/);
+});
+
+test("XR vector-memory tools dispatch through the private adapter with the authenticated owner", async () => {
+	const calls: Array<{ owner: string; operation: string; args: Record<string, unknown> }> = [];
+	const b: EngineBackend = {
+		...localBackend(),
+		vectorMemoryCall: async (owner, operation, args) => {
+			calls.push({ owner, operation, args });
+			return { accepted: true, operation };
+		},
+	};
+	const listed = await handleMessage({ jsonrpc: "2.0", id: 34, method: "tools/list" }, b, "owner-x");
+	const names = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_")).map((tool) => tool.name);
+	assert.deepEqual(names, ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
+	const saved = await handleMessage(call(35, "rigorx_vector_memory_write", { scope: "user", record_type: "note", content: "XR private dispatch integration test" }), b, "owner-x");
+	assert.equal((saved!.result as any).structuredContent.accepted, true);
+	assert.deepEqual(calls, [{ owner: "owner-x", operation: "vector_memory_write", args: { scope: "user", record_type: "note", content: "XR private dispatch integration test" } }]);
+	const anonymous = await handleMessage(call(36, "rigorx_vector_memory_search", { query: "private memory" }), b, null);
+	assert.match((anonymous!.result as any).content[0].text, /^AUTH_REQUIRED/);
+	const unavailable = await handleMessage(call(37, "rigorx_vector_memory_search", { query: "private memory" }), localBackend(), "owner-x");
+	assert.match((unavailable!.result as any).content[0].text, /^NOT_AVAILABLE/);
 });
 
 test("anonymous callers get stateless tools only; owners run the engine", async () => {

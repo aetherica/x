@@ -14,7 +14,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { DurableObjectRunStore } from "./store.ts";
-import { HostEngine, dispatch } from "./engine.ts";
+import { EngineError, HostEngine, dispatch } from "./engine.ts";
 import { limitsFromEnv, type LimitVars } from "./limits.ts";
 import { MemoryStore } from "./memory.ts";
 import { createApp, type AppEnv } from "./app.ts";
@@ -34,6 +34,8 @@ export interface Env extends AppEnv, LimitVars {
 	/** Worker version metadata (id, tag = commit SHA prefix set at deploy, timestamp). */
 	CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 	BROWSER_GATEWAY_SECRET?: string;
+	/** Private service binding to XR's internal-only vector-memory dispatcher. */
+	XR_INTERNAL?: Fetcher;
 	[key: string]: unknown;
 }
 
@@ -88,6 +90,30 @@ const app = createApp<Env>({
 	fetcher: (input, init) => fetch(input, init),
 	browserGatewayEnabled: (env) => typeof env.BROWSER_GATEWAY_SECRET === "string" && new TextEncoder().encode(env.BROWSER_GATEWAY_SECRET).byteLength >= 32,
 	browserCall: async (env, ownerId, tool, args) => await callBrowserGateway(env.BROWSER_GATEWAY_SECRET ?? "", ownerId, tool, args as Record<string, unknown>) as unknown as JsonObject,
+	vectorMemoryCall: async (env, ownerId, operation, args) => {
+		if (!env.XR_INTERNAL) throw new EngineError("Private XR runtime is not configured", "VECTOR_MEMORY_UNAVAILABLE");
+		let response: Response;
+		try {
+			response = await env.XR_INTERNAL.fetch("https://xr-internal/_internal/dispatch", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ ownerId, operation, args }),
+			});
+		} catch {
+			throw new EngineError("Private XR runtime is unavailable", "VECTOR_MEMORY_UNAVAILABLE");
+		}
+		let payload: unknown;
+		try { payload = await response.json(); } catch {
+			throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
+		}
+		if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
+		const result = payload as { ok?: unknown; result?: unknown; error?: unknown };
+		if (!response.ok || result.ok !== true || !result.result || typeof result.result !== "object" || Array.isArray(result.result)) {
+			const code = typeof result.error === "string" ? result.error : "VECTOR_MEMORY_UNAVAILABLE";
+			throw new EngineError("Private XR runtime request failed", code);
+		}
+		return result.result as JsonObject;
+	},
 });
 
 export default {
