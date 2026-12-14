@@ -211,26 +211,34 @@ function annotations(hint: Hint, openWorld = false): JsonObject {
 const IDEMPOTENCY_PROPERTY: JsonObject = { anyOf: [{ type: "string" }, { type: "null" }], default: null,
 	description: "Optional: a unique key (8-128 characters, for example a UUID) for this call. If the answer is lost and you retry with the same key and arguments, RIGOR-X returns the first result instead of acting twice." };
 
-let toolListCache: Json[] | null = null;
-/** The tool list is constant for a deploy, so it is built once per isolate. */
-export function toolList(): Json[] {
-	return toolListCache ??= buildToolList();
+/** Cache tool schemas by deployment capability: optional adapters must never be advertised when absent. */
+const toolListCache = new Map<boolean, Json[]>();
+export function toolList(backend?: EngineBackend): Json[] {
+	// The no-argument form is retained for source-level schema inspection; HTTP discovery always supplies a backend.
+	const includeVectorMemory = backend ? typeof backend.vectorMemoryCall === "function" : true;
+	const cached = toolListCache.get(includeVectorMemory);
+	if (cached) return cached;
+	const built = buildToolList(includeVectorMemory);
+	toolListCache.set(includeVectorMemory, built);
+	return built;
 }
-function buildToolList(): Json[] {
-	return TOOLS.map((t) => {
-		const properties = t.operation && IDEMPOTENT_OPERATIONS.has(t.operation) ? { ...t.properties, idempotency_key: IDEMPOTENCY_PROPERTY } : t.properties;
-		const tool: JsonObject = {
-			name: t.name,
-			title: t.title,
-			description: t.description,
-			inputSchema: { type: "object", properties, required: t.required },
-			annotations: annotations(t.hint, t.openWorld),
-		};
-		if (t.strict) tool.strict = true;
-		if (t.outputSchema) tool.outputSchema = t.outputSchema;
-		if (t.meta) tool._meta = t.meta;
-		return tool;
-	});
+function buildToolList(includeVectorMemory: boolean): Json[] {
+	return TOOLS
+		.filter((t) => includeVectorMemory || !t.operation?.startsWith("vector_memory_"))
+		.map((t) => {
+			const properties = t.operation && IDEMPOTENT_OPERATIONS.has(t.operation) ? { ...t.properties, idempotency_key: IDEMPOTENCY_PROPERTY } : t.properties;
+			const tool: JsonObject = {
+				name: t.name,
+				title: t.title,
+				description: t.description,
+				inputSchema: { type: "object", properties, required: t.required },
+				annotations: annotations(t.hint, t.openWorld),
+			};
+			if (t.strict) tool.strict = true;
+			if (t.outputSchema) tool.outputSchema = t.outputSchema;
+			if (t.meta) tool._meta = t.meta;
+			return tool;
+		});
 }
 
 /** The Browser schema set is shared by both MCP protocol eras, but only exposed when its gateway is wired. */
@@ -295,7 +303,7 @@ export async function handleMessage(message: unknown, backend: EngineBackend, ow
 		case "ping":
 			return rpcResult(m.id, {});
 		case "tools/list": {
-			return rpcResult(m.id, { tools: [...toolList(), ...browserToolList(backend)] });
+			return rpcResult(m.id, { tools: [...toolList(backend), ...browserToolList(backend)] });
 		}
 		case "resources/list":
 			return rpcResult(m.id, { resources: RESOURCES });
@@ -428,7 +436,7 @@ export async function handleModernMessage(body: Record<string, unknown>, backend
 				resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public",
 			}, origin));
 		case "tools/list":
-			return rpcResult(id, withServerInfo({ tools: [...toolList(), ...browserToolList(backend)], resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
+			return rpcResult(id, withServerInfo({ tools: [...toolList(backend), ...browserToolList(backend)], resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
 		case "resources/list":
 			return rpcResult(id, withServerInfo({ resources: RESOURCES, resultType: "complete", ttlMs: LIST_TTL_MS, cacheScope: "public" }, origin));
 		case "resources/read": {
