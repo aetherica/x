@@ -5,6 +5,7 @@ on:
     paths:
       - "plugins/rigor-x/**"
       - "deploy/cloudflare-ts/src/mcp.ts"
+      - "deploy/cloudflare-ts/src/ui-verify.ts"
       - "deploy/cloudflare-ts/test/mcp.test.ts"
       - "deploy/cloudflare-ts/test/modern.test.ts"
       - ".github/workflows/cloudflare-production-release.yml"
