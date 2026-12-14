@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rigor-x",
-  "version": "0.1.0",
-  "description": "A deterministic control plane for structured multi-stage work, evidence tracking, verification, computation, and topic memory.",
+  "version": "1.0.3",
+  "description": "A deterministic control plane for structured multi-stage work, evidence tracking, verification, computation, topic memory, and multilingual vector memory with hybrid semantic and lexical retrieval.",
   "author": {
     "name": "Aetherica",
     "url": "https://github.com/aetherica"
@@ -26,7 +26,7 @@
       "interface": {
         "displayName": "RIGOR-X",
         "shortDescription": "Control rigorous workflows",
-      "longDescription": "RIGOR-X structures multi-stage work, tracks evidence, verifies workflow completeness, performs unit-aware calculations, and manages per-user topic memory. Its browser tools open isolated remote Firefox sessions through the same Aetherica MCP connection, with an interactive panel in compatible ChatGPT MCP Apps hosts. Verification is structural; it does not establish claim truth. The host AI performs work and must report only actions it actually completed.",
+        "longDescription": "RIGOR-X structures multi-stage work, tracks evidence, verifies workflow completeness, performs unit-aware calculations, and manages per-user topic memory plus persistent multilingual vector memory with hybrid semantic and lexical retrieval. Its browser tools open isolated remote Firefox sessions through the same Aetherica MCP connection, with an interactive panel in compatible ChatGPT MCP Apps hosts. Vector-memory records are tenant-isolated and support explicit record deletion. Verification is structural; it does not establish claim truth. The host AI performs work and must report only actions it actually completed.",
         "category": "Productivity",
         "capabilities": [
           "Structure and track multi-stage workflows",
@@ -34,7 +34,10 @@
           "Verify requirements and workflow completeness",
           "Perform unit-aware calculations",
           "Manage per-user topic memory",
-          "Open and interact with an isolated remote browser session"
+          "Open and interact with an isolated remote browser session",
+          "Manage per-user topic memory with full-text lexical retrieval",
+          "Store and search persistent multilingual vector memory with hybrid semantic and lexical retrieval",
+          "Delete individual vector-memory records within the authenticated account"
         ],
         "websiteURL": "https://github.com/aetherica/x",
         "supportURL": "https://github.com/aetherica/x/issues",

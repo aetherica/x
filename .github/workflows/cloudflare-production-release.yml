@@ -1,5 +1,12 @@
 name: Cloudflare Production Release
 on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/rigor-x/**"
+      - "deploy/cloudflare-ts/src/mcp.ts"
+      - "deploy/cloudflare-ts/test/mcp.test.ts"
+      - ".github/workflows/cloudflare-production-release.yml"
   workflow_dispatch:
 permissions:
   contents: read

@@ -105,7 +105,7 @@ test("XR vector-memory tools dispatch through the private adapter with the authe
 	};
 	const listed = await handleMessage({ jsonrpc: "2.0", id: 34, method: "tools/list" }, b, "owner-x");
 	const names = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_")).map((tool) => tool.name);
-	assert.deepEqual(names, ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
+	assert.deepEqual(names, ["rigorx_vector_memory_write", "rigorx_vector_memory_search", "rigorx_vector_memory_delete"]);
 	const vectorTools = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
 	for (const tool of vectorTools) {
 		assert.equal(tool.strict, true, tool.name);
@@ -113,10 +113,18 @@ test("XR vector-memory tools dispatch through the private adapter with the authe
 	}
 	const saved = await handleMessage(call(35, "rigorx_vector_memory_write", { scope: "user", record_type: "note", content: "XR private dispatch integration test" }), b, "owner-x");
 	assert.equal((saved!.result as any).structuredContent.accepted, true);
-	assert.deepEqual(calls, [{ owner: "owner-x", operation: "vector_memory_write", args: { scope: "user", record_type: "note", content: "XR private dispatch integration test" } }]);
-	const anonymous = await handleMessage(call(36, "rigorx_vector_memory_search", { query: "private memory" }), b, null);
+	const found = await handleMessage(call(36, "rigorx_vector_memory_search", { query: "private memory" }), b, "owner-x");
+	assert.equal((found!.result as any).structuredContent.accepted, true);
+	const removed = await handleMessage(call(37, "rigorx_vector_memory_delete", { record_id: "123e4567-e89b-12d3-a456-426614174000" }), b, "owner-x");
+	assert.equal((removed!.result as any).structuredContent.accepted, true);
+	assert.deepEqual(calls, [
+		{ owner: "owner-x", operation: "vector_memory_write", args: { scope: "user", record_type: "note", content: "XR private dispatch integration test" } },
+		{ owner: "owner-x", operation: "vector_memory_search", args: { query: "private memory" } },
+		{ owner: "owner-x", operation: "vector_memory_delete", args: { record_id: "123e4567-e89b-12d3-a456-426614174000" } },
+	]);
+	const anonymous = await handleMessage(call(38, "rigorx_vector_memory_search", { query: "private memory" }), b, null);
 	assert.match((anonymous!.result as any).content[0].text, /^AUTH_REQUIRED/);
-	const unavailable = await handleMessage(call(37, "rigorx_vector_memory_search", { query: "private memory" }), localBackend(), "owner-x");
+	const unavailable = await handleMessage(call(39, "rigorx_vector_memory_search", { query: "private memory" }), localBackend(), "owner-x");
 	assert.match((unavailable!.result as any).content[0].text, /^NOT_AVAILABLE/);
 });
 

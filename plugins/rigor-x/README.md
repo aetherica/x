@@ -1,13 +1,16 @@
 # RIGOR-X ChatGPT / Codex Plugin
 
+**Release version:** `1.0.3`
+
 A portable hybrid Plugin package for the RIGOR-X control-plane engine.
 
 ## Components
 
-- `plugin.json`: portable Agent Plugins manifest with OpenAI presentation metadata.
+- `plugin.json`: portable Agent Plugins manifest with OpenAI presentation metadata (version `1.0.3`).
 - `.codex-plugin/plugin.json`: Codex compatibility manifest.
 - `mcp.json` and `.mcp.json`: portable and Codex MCP connection declarations for the canonical Aetherica MCP endpoint.
 - `skills/`: focused workflows for structured runs, evidence research, unit-aware computation, and topic memory.
+- Persistent multilingual vector memory with hybrid semantic and lexical retrieval, authenticated tenant isolation, and per-record deletion.
 - `assets/`: self-contained light/dark SVG brand marks and a compact square composer icon.
 
 ## Remote connection

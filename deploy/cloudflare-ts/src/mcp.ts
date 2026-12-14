@@ -189,6 +189,9 @@ export const TOOLS: ToolSpec[] = [
 			limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
 			min_similarity: { type: "number", minimum: 0, maximum: 1 }
 		}, required: ["query"] },
+	{ name: "rigorx_vector_memory_delete", title: "Delete memory record", hint: "destructive", operation: "vector_memory_delete", strict: true,
+		description: "Delete one persistent vector-memory record from the authenticated account. The server derives owner and tenant identity from the authenticated account; only the record_id is accepted. This removes the selected record from the account's memory and is a destructive operation.",
+		properties: { record_id: { type: "string", format: "uuid" } }, required: ["record_id"] },
 	{ name: "rigorx_request_approval", title: "Ask for your approval", hint: "additive", operation: "request_approval",
 		description: "Ask the user to approve one A4/A5 planned operation on the RIGOR-X site, signed in with the same Google account: returns approval_id and approve_url to give to the user. Call again with approval_id to read the decision (pending, approved, denied, expired) and the evidence_id of the engine-verified USER_APPROVAL to cite in EXECUTE. A5 operations require this; for A4 it is stronger than a host-declared approval. Never approve on the user's behalf.",
 		properties: { run_id: optStr(), operation_id: optStr(), description: optStr("What the user is approving, in one or two plain sentences (shown to the user)"), approval_id: optStr("Read the status of an earlier request") }, required: [] },
