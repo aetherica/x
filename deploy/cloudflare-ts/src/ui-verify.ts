@@ -5,7 +5,7 @@
 // No external resources (default CSP: connect-src 'none'); every page-derived string is set with
 // textContent, never as HTML.
 
-export const VERIFY_CARD_URI = "ui://aetherica/verify-claim";
+export const VERIFY_CARD_URI = "ui://aetherica/verify-claim/v1.0.3";
 export const MCP_APP_MIME = "text/html;profile=mcp-app";
 
 export const VERIFY_CARD_HTML = `<!DOCTYPE html>
