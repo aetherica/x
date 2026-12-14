@@ -81,8 +81,8 @@ test("stateless vector-memory tools are advertised and dispatched only when the 
 	const listed = await sendWith(request("tools/list"), backend, "google:owner");
 	assert.equal(listed.status, 200);
 	const vectorTools = (listed.body.result.tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
-	assert.deepEqual(vectorTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
-	assert.equal(listed.body.result.tools.length, 22);
+	assert.deepEqual(vectorTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search", "rigorx_vector_memory_delete"]);
+	assert.equal(listed.body.result.tools.length, 23);
 
 	const writeArgs = { scope: "user", record_type: "note", content: "stateless XR adapter test" };
 	const write = await sendWith(request("tools/call", { name: "rigorx_vector_memory_write", arguments: writeArgs }, { "Mcp-Name": "rigorx_vector_memory_write" }), backend, "google:owner");
@@ -91,9 +91,13 @@ test("stateless vector-memory tools are advertised and dispatched only when the 
 	const search = await sendWith(request("tools/call", { name: "rigorx_vector_memory_search", arguments: { query: "adapter test" } }, { "Mcp-Name": "rigorx_vector_memory_search" }), backend, "google:owner");
 	assert.equal(search.status, 200);
 	assert.equal(search.body.result.structuredContent.accepted, true);
+	const deleted = await sendWith(request("tools/call", { name: "rigorx_vector_memory_delete", arguments: { record_id: "123e4567-e89b-12d3-a456-426614174000" } }, { "Mcp-Name": "rigorx_vector_memory_delete" }), backend, "google:owner");
+	assert.equal(deleted.status, 200);
+	assert.equal(deleted.body.result.structuredContent.accepted, true);
 	assert.deepEqual(calls.map((call) => ({ owner: call.owner, operation: call.operation })), [
 		{ owner: "google:owner", operation: "vector_memory_write" },
 		{ owner: "google:owner", operation: "vector_memory_search" },
+		{ owner: "google:owner", operation: "vector_memory_delete" },
 	]);
 
 	const missing = await send(request("tools/call", { name: "rigorx_vector_memory_search", arguments: { query: "adapter test" } }, { "Mcp-Name": "rigorx_vector_memory_search" }), "google:owner");
