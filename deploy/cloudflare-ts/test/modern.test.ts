@@ -53,7 +53,10 @@ test("server/discover advertises versions, tools capability, instructions, cache
 test("tools/list and tools/call in the stateless era", async () => {
 	const list = await send(request("tools/list"));
 	assert.equal(list.status, 200);
-	assert.equal(list.body.result.tools.length, 20);
+	const listToolNames = (list.body.result.tools as any[]).map((tool) => tool.name);
+	assert.ok(listToolNames.includes("rigorx_vector_memory_write"));
+	assert.ok(listToolNames.includes("rigorx_vector_memory_search"));
+	assert.equal(list.body.result.tools.length, 22);
 	assert.equal(list.body.result.resultType, "complete");
 	assert.equal(list.body.result.ttlMs, 60_000);
 	const routed = await send(request("tools/call", { name: "rigorx_route", arguments: { task: "Debug this code" } }, { "Mcp-Name": "rigorx_route" }));
@@ -81,7 +84,9 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	const tools = listed.body.result.tools as any[];
 	const browserTools = tools.filter((tool) => tool.name.startsWith("aetherica_browser_"));
 	assert.equal(browserTools.length, 10);
-	assert.equal(tools.length, 30);
+	const vectorMemoryTools = tools.filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
+	assert.deepEqual(vectorMemoryTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
+	assert.equal(tools.length, 32);
 	assert.equal(browserTools.some((tool) => tool.securitySchemes !== undefined), false);
 	assert.equal(browserTools.find((tool) => tool.name === "aetherica_browser_create_session")._meta["openai/widgetAccessible"], true);
 
@@ -96,7 +101,7 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: sessionId } }]);
 
 	const disabled = await send(request("tools/list"));
-	assert.equal(disabled.body.result.tools.length, 20);
+	assert.equal(disabled.body.result.tools.length, 22);
 });
 
 test("ladder rung 1: the per-request envelope is required (-32602, HTTP 400)", async () => {
@@ -156,6 +161,6 @@ test("removed methods are 404 -32601; notifications get 202; the handshake era i
 	assert.equal(legacy.body.result.protocolVersion, "2025-11-25");
 	const legacyCall = await send(new Request("https://x/mcp", { method: "POST", headers: { "MCP-Protocol-Version": "2025-11-25" },
 		body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) }));
-	assert.equal(legacyCall.body.result.tools.length, 20);
+	assert.equal(legacyCall.body.result.tools.length, 22);
 	assert.equal(legacyCall.body.result.resultType, undefined);
 });
