@@ -151,8 +151,9 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 	async function extraRoutes(request: Request, env: AuthEnv): Promise<Response | null> {
 		const e = env as Env;
 		const { pathname } = new URL(request.url);
-		if (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/")) return Response.redirect(new URL("/mcp", request.url), 308);
-		if (pathname === "/.well-known/oauth-protected-resource/browser-mcp") return Response.redirect(new URL("/.well-known/oauth-protected-resource/mcp", request.url), 308);
+		const permanentRedirect = (path: string) => Response.redirect(new URL(path, request.url).toString(), 308);
+		if (pathname === "/browser-mcp" || pathname.startsWith("/browser-mcp/")) return permanentRedirect("/mcp");
+		if (pathname === "/.well-known/oauth-protected-resource/browser-mcp") return permanentRedirect("/.well-known/oauth-protected-resource/mcp");
 		if (pathname === MARKETPLACE_WEBHOOK_PATH) return handleMarketplaceWebhook(request, typeof e.GITHUB_MARKETPLACE_WEBHOOK_SECRET === "string" ? e.GITHUB_MARKETPLACE_WEBHOOK_SECRET : undefined);
 		if (request.method !== "GET") return null;
 		if (pathname === "/version") {
