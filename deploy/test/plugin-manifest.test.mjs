@@ -10,7 +10,7 @@ const codexMcp = await readJson("../../plugins/rigor-x/.mcp.json");
 const canonicalEndpoint = "https://x.aetherica.workers.dev/mcp";
 
 test("release-controlled plugin manifests share one semantic version", () => {
-  assert.match(plugin.version, /^\\d+\\.\\d+\\.\\d+$/);
+  assert.match(plugin.version, /^\d+\.\d+\.\d+$/);
   assert.equal(codex.version, plugin.version);
   assert.equal(codex.name, plugin.name);
 });
@@ -33,7 +33,7 @@ test("the published package declares all three tenant-scoped vector-memory opera
     "Store and search persistent multilingual vector memory with hybrid semantic and lexical retrieval",
     "Delete individual vector-memory records within the authenticated account"
   ]) {
-    assert.ok(rootCapabilities.includes(phrase), `root manifest missing capability: ${phrase}`);
-    assert.ok(codexCapabilities.includes(phrase), `Codex manifest missing capability: ${phrase}`);
+    assert.ok(rootCapabilities.includes(phrase), \`root manifest missing capability: \${phrase}\`);
+    assert.ok(codexCapabilities.includes(phrase), \`Codex manifest missing capability: \${phrase}\`);
   }
 });
