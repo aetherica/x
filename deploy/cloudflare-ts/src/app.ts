@@ -48,6 +48,8 @@ export interface Platform<Env extends AppEnv> {
 	browserMcp?: (request: Request, env: Env, owner: string, scopes: readonly string[]) => Promise<Response>;
 	browserGatewayEnabled?: (env: Env) => boolean;
 	browserCall?: (env: Env, owner: string, tool: string, args: JsonObject) => Promise<JsonObject>;
+	/** True only when the deployment flag and the private XR service binding are both available. */
+	vectorMemoryAvailable?: (env: Env) => boolean;
 	/** Tenant-scoped XR persistent memory; identity is always derived from the authenticated owner. */
 	vectorMemoryCall?: (env: Env, ownerId: string, operation: string, args: JsonObject) => Promise<JsonObject>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
@@ -119,7 +121,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			resolveCommands: (text) => localEngine.resolveCommands(text),
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
-			...(platform.vectorMemoryCall && env.XR_VECTOR_MEMORY_ENABLED === "true" ? { vectorMemoryCall: vectorMemory } : {}),
+			...(platform.vectorMemoryCall && (platform.vectorMemoryAvailable?.(env) ?? env.XR_VECTOR_MEMORY_ENABLED === "true") ? { vectorMemoryCall: vectorMemory } : {}),
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
