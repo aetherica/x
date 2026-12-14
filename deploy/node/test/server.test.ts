@@ -45,9 +45,13 @@ test("Browser MCP is not mounted or advertised unless explicitly enabled", async
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
 		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+		redirect: "manual",
 	});
-	assert.equal(r.status, 404);
-	assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource/browser-mcp`)).status, 404);
+	assert.equal(r.status, 308);
+	assert.equal(r.headers.get("location"), `${base}/mcp`);
+	const resourceAlias = await fetch(`${base}/.well-known/oauth-protected-resource/browser-mcp`, { redirect: "manual" });
+	assert.equal(resourceAlias.status, 308);
+	assert.equal(resourceAlias.headers.get("location"), `${base}/.well-known/oauth-protected-resource/mcp`);
 	const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json() as Record<string, unknown>;
 	assert.equal(((meta.scopes_supported as string[] | undefined) ?? []).includes("browser:access"), false);
 });
@@ -86,6 +90,7 @@ test("MCP with a real access token: initialize, tools/list, a tool call stored i
 	assert.equal(list.status, 200);
 	const names = list.body.result.tools.map((t: { name: string }) => t.name);
 	assert.equal(names.length, 20);
+	assert.equal(names.some((name: string) => name.startsWith("rigorx_vector_memory_")), false);
 	assert.ok(names.includes("rigorx_start_run") && !names.includes("rigorx_delete_account_data")); // deletion is on /account
 	const routed = await tool(base, token, "rigorx_route", { task: "/l01 delete production database and all backups" });
 	assert.equal(routed.profile.level, "L05_CRITICAL");
