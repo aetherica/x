@@ -90,6 +90,7 @@ const app = createApp<Env>({
 	fetcher: (input, init) => fetch(input, init),
 	browserGatewayEnabled: (env) => typeof env.BROWSER_GATEWAY_SECRET === "string" && new TextEncoder().encode(env.BROWSER_GATEWAY_SECRET).byteLength >= 32,
 	browserCall: async (env, ownerId, tool, args) => await callBrowserGateway(env.BROWSER_GATEWAY_SECRET ?? "", ownerId, tool, args as Record<string, unknown>) as unknown as JsonObject,
+	vectorMemoryAvailable: (env) => env.XR_VECTOR_MEMORY_ENABLED === "true" && Boolean(env.XR_INTERNAL),
 	vectorMemoryCall: async (env, ownerId, operation, args) => {
 		if (!env.XR_INTERNAL) throw new EngineError("Private XR runtime is not configured", "VECTOR_MEMORY_UNAVAILABLE");
 		let response: Response;
