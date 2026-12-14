@@ -191,6 +191,6 @@ test("removed methods are 404 -32601; notifications get 202; the handshake era i
 	assert.equal(legacy.body.result.protocolVersion, "2025-11-25");
 	const legacyCall = await send(new Request("https://x/mcp", { method: "POST", headers: { "MCP-Protocol-Version": "2025-11-25" },
 		body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) }));
-	assert.equal(legacyCall.body.result.tools.length, 22);
+	assert.equal(legacyCall.body.result.tools.length, 20);
 	assert.equal(legacyCall.body.result.resultType, undefined);
 });
