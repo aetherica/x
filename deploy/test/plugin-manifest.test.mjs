@@ -26,14 +26,14 @@ test("both package formats use the canonical X Streamable HTTP OAuth/CIMD endpoi
   assert.equal(new URL(codexMcp.mcpServers.rigorx.url).hostname, "x.aetherica.workers.dev");
 });
 
-test("the published package declares all three tenant-scoped vector-memory operations", () => {
+test("the published package declares persistent vector-memory search and delete capabilities", () => {
   const rootCapabilities = plugin.extensions?.["com.openai"]?.interface?.capabilities ?? [];
   const codexCapabilities = codex.interface?.capabilities ?? [];
   for (const phrase of [
     "Store and search persistent multilingual vector memory with hybrid semantic and lexical retrieval",
     "Delete individual vector-memory records within the authenticated account"
   ]) {
-    assert.ok(rootCapabilities.includes(phrase), \`root manifest missing capability: \${phrase}\`);
-    assert.ok(codexCapabilities.includes(phrase), \`Codex manifest missing capability: \${phrase}\`);
+    assert.ok(rootCapabilities.includes(phrase), "root manifest missing capability: " + phrase);
+    assert.ok(codexCapabilities.includes(phrase), "Codex manifest missing capability: " + phrase);
   }
 });
