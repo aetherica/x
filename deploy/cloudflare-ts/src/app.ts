@@ -119,7 +119,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			resolveCommands: (text) => localEngine.resolveCommands(text),
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
-			...(platform.vectorMemoryCall ? { vectorMemoryCall: vectorMemory } : {}),
+			...(platform.vectorMemoryCall && env.XR_VECTOR_MEMORY_ENABLED === "true" ? { vectorMemoryCall: vectorMemory } : {}),
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
