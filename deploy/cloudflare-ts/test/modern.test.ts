@@ -54,9 +54,8 @@ test("tools/list and tools/call in the stateless era", async () => {
 	const list = await send(request("tools/list"));
 	assert.equal(list.status, 200);
 	const listToolNames = (list.body.result.tools as any[]).map((tool) => tool.name);
-	assert.ok(listToolNames.includes("rigorx_vector_memory_write"));
-	assert.ok(listToolNames.includes("rigorx_vector_memory_search"));
-	assert.equal(list.body.result.tools.length, 22);
+	assert.equal(listToolNames.some((name) => name.startsWith("rigorx_vector_memory_")), false);
+	assert.equal(list.body.result.tools.length, 20);
 	assert.equal(list.body.result.resultType, "complete");
 	assert.equal(list.body.result.ttlMs, 60_000);
 	const routed = await send(request("tools/call", { name: "rigorx_route", arguments: { task: "Debug this code" } }, { "Mcp-Name": "rigorx_route" }));
@@ -68,6 +67,38 @@ test("tools/list and tools/call in the stateless era", async () => {
 	assert.equal(anonymous.body.result.isError, true);
 	const owned = await send(request("tools/call", { name: "rigorx_start_run", arguments: { task: "a stateless run" } }, { "Mcp-Name": "rigorx_start_run" }), "google:a");
 	assert.equal(owned.body.result.structuredContent.status, "IN_PROGRESS");
+});
+
+test("stateless vector-memory tools are advertised and dispatched only when the private adapter is wired", async () => {
+	const calls: Array<{ owner: string; operation: string; args: Record<string, unknown> }> = [];
+	const backend: EngineBackend = {
+		...localBackend(),
+		vectorMemoryCall: async (owner, operation, args) => {
+			calls.push({ owner, operation, args });
+			return { accepted: true, operation };
+		},
+	};
+	const listed = await sendWith(request("tools/list"), backend, "google:owner");
+	assert.equal(listed.status, 200);
+	const vectorTools = (listed.body.result.tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
+	assert.deepEqual(vectorTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
+	assert.equal(listed.body.result.tools.length, 22);
+
+	const writeArgs = { scope: "user", record_type: "note", content: "stateless XR adapter test" };
+	const write = await sendWith(request("tools/call", { name: "rigorx_vector_memory_write", arguments: writeArgs }, { "Mcp-Name": "rigorx_vector_memory_write" }), backend, "google:owner");
+	assert.equal(write.status, 200);
+	assert.equal(write.body.result.structuredContent.accepted, true);
+	const search = await sendWith(request("tools/call", { name: "rigorx_vector_memory_search", arguments: { query: "adapter test" } }, { "Mcp-Name": "rigorx_vector_memory_search" }), backend, "google:owner");
+	assert.equal(search.status, 200);
+	assert.equal(search.body.result.structuredContent.accepted, true);
+	assert.deepEqual(calls.map((call) => ({ owner: call.owner, operation: call.operation })), [
+		{ owner: "google:owner", operation: "vector_memory_write" },
+		{ owner: "google:owner", operation: "vector_memory_search" },
+	]);
+
+	const missing = await send(request("tools/call", { name: "rigorx_vector_memory_search", arguments: { query: "adapter test" } }, { "Mcp-Name": "rigorx_vector_memory_search" }), "google:owner");
+	assert.equal(missing.body.result.isError, true);
+	assert.match(missing.body.result.content[0].text, /^NOT_AVAILABLE/);
 });
 
 test("stateless tools/list exposes Browser schemas only when the authenticated gateway is wired", async () => {
@@ -84,9 +115,8 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	const tools = listed.body.result.tools as any[];
 	const browserTools = tools.filter((tool) => tool.name.startsWith("aetherica_browser_"));
 	assert.equal(browserTools.length, 10);
-	const vectorMemoryTools = tools.filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
-	assert.deepEqual(vectorMemoryTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
-	assert.equal(tools.length, 32);
+	assert.equal(tools.some((tool) => tool.name.startsWith("rigorx_vector_memory_")), false);
+	assert.equal(tools.length, 30);
 	assert.equal(browserTools.some((tool) => tool.securitySchemes !== undefined), false);
 	assert.equal(browserTools.find((tool) => tool.name === "aetherica_browser_create_session")._meta["openai/widgetAccessible"], true);
 
@@ -101,7 +131,7 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: sessionId } }]);
 
 	const disabled = await send(request("tools/list"));
-	assert.equal(disabled.body.result.tools.length, 22);
+	assert.equal(disabled.body.result.tools.length, 20);
 });
 
 test("ladder rung 1: the per-request envelope is required (-32602, HTTP 400)", async () => {
