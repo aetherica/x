@@ -1,6 +1,6 @@
 {
   "name": "rigor-x",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "A deterministic control plane for structured multi-stage work, evidence tracking, verification, computation, topic memory, and multilingual vector memory with hybrid semantic and lexical retrieval.",
   "author": {
     "name": "Aetherica",
