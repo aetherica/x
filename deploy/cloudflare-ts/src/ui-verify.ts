@@ -208,7 +208,7 @@ details code { font-size: 11px; word-break: break-all; }
     new ResizeObserver(() => { const r = document.documentElement.getBoundingClientRect(); notify("ui/notifications/size-changed", { width: Math.ceil(r.width), height: Math.ceil(r.height) }); }).observe(document.body);
   }
 
-  request("ui/initialize", { appInfo: { name: "aetherica-verify-claim", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline"] }, protocolVersion: "2026-01-26" })
+  request("ui/initialize", { appInfo: { name: "aetherica-verify-claim", version: "1.0.3" }, appCapabilities: { availableDisplayModes: ["inline"] }, protocolVersion: "2026-01-26" })
     .then((res) => { applyTheme(res && res.hostContext); notify("ui/notifications/initialized", {}); })
     .catch(() => { notify("ui/notifications/initialized", {}); });
 })();
