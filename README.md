@@ -101,3 +101,8 @@ For text-only live execution, configure `RIGORX_MODEL_BASE_URL`, `RIGORX_MODEL_N
 - Standards are engineering references, not certification claims.
 
 Progress and receipts: [AI System Engineering Index](engineering/ai-system/00-ENGINEERING-INDEX.md), [Execution Receipts](engineering/ai-system/06-EXECUTION-RECEIPTS.md). See the [Public Release Readiness Checklist](PUBLIC-RELEASE-CHECKLIST.md) for remaining publication gates.
+
+
+## Private XR backend boundary
+
+The public MCP ingress remains `https://x.aetherica.workers.dev/mcp`. When XR-backed vector memory is enabled, X forwards authenticated, tenant-scoped memory operations through the private `XR_INTERNAL` service binding to the private `rigorx-xr` Worker. XR has no public hostname, Worker URL, or route prefix. Provider credentials remain in their existing integration layer; do not duplicate credentials or copy private runtime/admin-only material into this public repository.
