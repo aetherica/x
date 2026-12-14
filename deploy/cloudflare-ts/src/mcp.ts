@@ -231,7 +231,7 @@ function buildToolList(includeVectorMemory: boolean): Json[] {
 				name: t.name,
 				title: t.title,
 				description: t.description,
-				inputSchema: { type: "object", properties, required: t.required },
+				inputSchema: { type: "object", properties, required: t.required, ...(t.strict ? { additionalProperties: false } : {}) },
 				annotations: annotations(t.hint, t.openWorld),
 			};
 			if (t.strict) tool.strict = true;

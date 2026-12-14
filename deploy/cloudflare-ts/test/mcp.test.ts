@@ -106,6 +106,11 @@ test("XR vector-memory tools dispatch through the private adapter with the authe
 	const listed = await handleMessage({ jsonrpc: "2.0", id: 34, method: "tools/list" }, b, "owner-x");
 	const names = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_")).map((tool) => tool.name);
 	assert.deepEqual(names, ["rigorx_vector_memory_write", "rigorx_vector_memory_search"]);
+	const vectorTools = ((listed!.result as any).tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
+	for (const tool of vectorTools) {
+		assert.equal(tool.strict, true, tool.name);
+		assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+	}
 	const saved = await handleMessage(call(35, "rigorx_vector_memory_write", { scope: "user", record_type: "note", content: "XR private dispatch integration test" }), b, "owner-x");
 	assert.equal((saved!.result as any).structuredContent.accepted, true);
 	assert.deepEqual(calls, [{ owner: "owner-x", operation: "vector_memory_write", args: { scope: "user", record_type: "note", content: "XR private dispatch integration test" } }]);
