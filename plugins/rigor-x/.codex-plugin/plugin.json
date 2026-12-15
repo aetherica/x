@@ -24,7 +24,7 @@
   "interface": {
     "displayName": "RIGOR-X",
     "shortDescription": "Control rigorous workflows",
-    "longDescription": "RIGOR-X is a deterministic control-plane engine for multi-stage work. Use it to structure complex tasks, preregister requirements, record evidence and host-performed actions, run deterministic verification gates, perform unit-aware calculations, maintain per-user topic memory, and store/search/delete persistent multilingual vector-memory records with hybrid semantic and lexical retrieval. Task and stage text are stored as hashes and lengths; source references, action receipts, calculation inputs/results, and saved memory content are retained as described in the privacy policy. Google OAuth is required for the remote MCP connection. Verification is structural: it checks workflow order and completeness, not whether submitted claims are true. The host AI performs the work and must report only actions it actually completed.",
+    "longDescription": "RIGOR-X structures multi-stage work, tracks evidence, verifies workflow completeness, performs unit-aware calculations, and manages per-user topic memory plus persistent multilingual vector memory with hybrid semantic and lexical retrieval. Its browser tools open isolated remote Firefox sessions through the same Aetherica MCP connection, with an interactive panel in compatible ChatGPT MCP Apps hosts. Vector-memory records are tenant-isolated and support explicit record deletion. Verification is structural; it does not establish claim truth. The host AI performs work and must report only actions it actually completed.",
     "category": "Productivity",
     "capabilities": [
       "Structure and track multi-stage workflows",
@@ -32,6 +32,7 @@
       "Verify requirements and workflow completeness",
       "Perform unit-aware calculations",
       "Manage per-user topic memory",
+      "Open and interact with an isolated remote browser session",
       "Manage per-user topic memory with full-text lexical retrieval",
       "Store and search persistent multilingual vector memory with hybrid semantic and lexical retrieval",
       "Delete individual vector-memory records within the authenticated account"

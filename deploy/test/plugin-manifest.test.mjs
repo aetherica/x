@@ -26,6 +26,11 @@ test("both package formats use the canonical X Streamable HTTP OAuth/CIMD endpoi
   assert.equal(new URL(codexMcp.mcpServers.rigorx.url).hostname, "x.aetherica.workers.dev");
 });
 
+test("root and Codex plugin manifests have identical user-facing capability metadata", () => {
+  assert.deepEqual(codex.interface.capabilities, rootCapabilities);
+  assert.equal(codex.interface.longDescription, plugin.extensions["com.openai"].interface.longDescription);
+});
+
 test("the published package declares persistent vector-memory search and delete capabilities", () => {
   const rootCapabilities = plugin.extensions?.["com.openai"]?.interface?.capabilities ?? [];
   const codexCapabilities = codex.interface?.capabilities ?? [];
