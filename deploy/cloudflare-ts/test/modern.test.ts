@@ -83,8 +83,12 @@ test("stateless vector-memory tools are advertised and dispatched only when the 
 	const vectorTools = (listed.body.result.tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
 	assert.deepEqual(vectorTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search", "rigorx_vector_memory_delete"]);
 	assert.equal(listed.body.result.tools.length, 23);
+	const vectorWrite = vectorTools.find((tool) => tool.name === "rigorx_vector_memory_write");
+	assert.deepEqual(vectorWrite.inputSchema.properties.idempotency_key.anyOf[0], {
+		type: "string", minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$",
+	});
 
-	const writeArgs = { scope: "user", record_type: "note", content: "stateless XR adapter test" };
+	const writeArgs = { scope: "user", record_type: "note", content: "stateless XR adapter test", idempotency_key: "x-memory-write-0001" };
 	const write = await sendWith(request("tools/call", { name: "rigorx_vector_memory_write", arguments: writeArgs }, { "Mcp-Name": "rigorx_vector_memory_write" }), backend, "google:owner");
 	assert.equal(write.status, 200);
 	assert.equal(write.body.result.structuredContent.accepted, true);
@@ -99,6 +103,7 @@ test("stateless vector-memory tools are advertised and dispatched only when the 
 		{ owner: "google:owner", operation: "vector_memory_search" },
 		{ owner: "google:owner", operation: "vector_memory_delete" },
 	]);
+	assert.deepEqual(calls[0]?.args, writeArgs);
 
 	const missing = await send(request("tools/call", { name: "rigorx_vector_memory_search", arguments: { query: "adapter test" } }, { "Mcp-Name": "rigorx_vector_memory_search" }), "google:owner");
 	assert.equal(missing.body.result.isError, true);

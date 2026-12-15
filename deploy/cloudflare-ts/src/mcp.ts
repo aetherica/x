@@ -211,7 +211,7 @@ function annotations(hint: Hint, openWorld = false): JsonObject {
 	};
 }
 
-const IDEMPOTENCY_PROPERTY: JsonObject = { anyOf: [{ type: "string" }, { type: "null" }], default: null,
+const IDEMPOTENCY_PROPERTY: JsonObject = { anyOf: [{ type: "string", minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$" }, { type: "null" }], default: null,
 	description: "Optional: a unique key (8-128 characters, for example a UUID) for this call. If the answer is lost and you retry with the same key and arguments, RIGOR-X returns the first result instead of acting twice." };
 
 /** Cache tool schemas by deployment capability: optional adapters must never be advertised when absent. */

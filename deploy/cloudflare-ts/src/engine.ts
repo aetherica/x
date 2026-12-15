@@ -89,7 +89,7 @@ export const RATE_LIMITED_OPERATIONS: ReadonlySet<string> = new Set([
 /** Operations that accept an idempotency_key (state-changing calls a client may retry after a lost answer). */
 export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
 	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "reenter", "cancel_run", "delete_run",
-	"compute", "memory_topic", "memory_write", "memory_delete", "request_approval",
+	"compute", "memory_topic", "memory_write", "memory_delete", "request_approval", "vector_memory_write",
 ]);
 /** USER_APPROVAL evidence is valid for this long after it is recorded (audit finding B1). */
 export const APPROVAL_TTL_MS = 24 * 3_600_000;

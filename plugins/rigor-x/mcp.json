@@ -8,6 +8,8 @@
         "com.openai": {
           "auth": {
             "type": "oauth",
+            "authorizationUrl": "https://x.aetherica.workers.dev/authorize",
+            "tokenUrl": "https://x.aetherica.workers.dev/token",
             "client": {
               "mode": "cimd"
             }
