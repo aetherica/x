@@ -27,7 +27,7 @@ test("both package formats use the canonical X Streamable HTTP OAuth/CIMD endpoi
 });
 
 test("root and Codex plugin manifests have identical user-facing capability metadata", () => {
-  assert.deepEqual(codex.interface.capabilities, rootCapabilities);
+  assert.deepEqual(codex.interface.capabilities, plugin.extensions["com.openai"].interface.capabilities);
   assert.equal(codex.interface.longDescription, plugin.extensions["com.openai"].interface.longDescription);
 });
 
