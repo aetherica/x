@@ -3,11 +3,13 @@ on:
   push:
     branches: [main]
     paths:
+      # One canonical MCP runtime: every core source, adapter, schema, test, or deployment
+      # contract change must pass the same release gate and deploy through X.
+      - "deploy/cloudflare-ts/**"
+      - "deploy/x-front/**"
+      - "browser/hosted/**"
       - "plugins/rigor-x/**"
-      - "deploy/cloudflare-ts/src/mcp.ts"
-      - "deploy/cloudflare-ts/src/ui-verify.ts"
-      - "deploy/cloudflare-ts/test/mcp.test.ts"
-      - "deploy/cloudflare-ts/test/modern.test.ts"
+      - "deploy/release-manifest.json"
       - ".github/workflows/cloudflare-production-release.yml"
   workflow_dispatch:
 permissions:
