@@ -22,6 +22,11 @@ import { isSuspended } from "./index-helpers.ts";
 import { createWorkerPg, requireHyperdrive, type HyperdriveBinding, type WorkerPg } from "./pg-worker.ts";
 import { migrateLegacyOAuthKv, OAUTH_KV_MIGRATION_MARKER, type LegacyKv } from "./oauth-kv-migration.ts";
 import { callBrowserGateway } from "../../../browser/hosted/gateway-client.ts";
+import {
+	XR_INTERNAL_DISPATCH_PATH,
+	isXrInternalDispatchSecretConfigured,
+	signXrInternalDispatch,
+} from "./xr-internal-auth.ts";
 import type { JsonObject } from "./text.ts";
 export { isSuspended };
 
@@ -36,6 +41,8 @@ export interface Env extends AppEnv, LimitVars {
 	BROWSER_GATEWAY_SECRET?: string;
 	/** Private service binding to XR's internal-only vector-memory dispatcher. */
 	XR_INTERNAL?: Fetcher;
+	/** Shared X<->XR HMAC key for the private dispatch contract; provisioned out of band, never in Git. */
+	XR_INTERNAL_DISPATCH_SECRET?: string;
 	[key: string]: unknown;
 }
 
@@ -90,15 +97,25 @@ const app = createApp<Env>({
 	fetcher: (input, init) => fetch(input, init),
 	browserGatewayEnabled: (env) => typeof env.BROWSER_GATEWAY_SECRET === "string" && new TextEncoder().encode(env.BROWSER_GATEWAY_SECRET).byteLength >= 32,
 	browserCall: async (env, ownerId, tool, args) => await callBrowserGateway(env.BROWSER_GATEWAY_SECRET ?? "", ownerId, tool, args as Record<string, unknown>) as unknown as JsonObject,
-	vectorMemoryAvailable: (env) => env.XR_VECTOR_MEMORY_ENABLED === "true" && Boolean(env.XR_INTERNAL),
+	vectorMemoryAvailable: (env) =>
+		env.XR_VECTOR_MEMORY_ENABLED === "true" &&
+		Boolean(env.XR_INTERNAL) &&
+		isXrInternalDispatchSecretConfigured(env.XR_INTERNAL_DISPATCH_SECRET),
 	vectorMemoryCall: async (env, ownerId, operation, args) => {
-		if (!env.XR_INTERNAL) throw new EngineError("Private XR runtime is not configured", "VECTOR_MEMORY_UNAVAILABLE");
+		if (!env.XR_INTERNAL || !isXrInternalDispatchSecretConfigured(env.XR_INTERNAL_DISPATCH_SECRET)) {
+			throw new EngineError("Private XR runtime is not configured", "VECTOR_MEMORY_UNAVAILABLE");
+		}
+		const body = JSON.stringify({ ownerId, operation, args });
+		const authHeaders = await signXrInternalDispatch(env.XR_INTERNAL_DISPATCH_SECRET, body);
 		let response: Response;
 		try {
-			response = await env.XR_INTERNAL.fetch("https://xr-internal/_internal/dispatch", {
+			response = await env.XR_INTERNAL.fetch(`https://xr-internal${XR_INTERNAL_DISPATCH_PATH}`, {
 				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ ownerId, operation, args }),
+				headers: {
+					"content-type": "application/json",
+					...authHeaders,
+				},
+				body,
 			});
 		} catch {
 			throw new EngineError("Private XR runtime is unavailable", "VECTOR_MEMORY_UNAVAILABLE");
