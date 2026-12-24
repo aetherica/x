@@ -34,29 +34,22 @@ class RemoteEngineError(EngineError):
 
 
 def dispatch(engine: HostEngine, owner_id: str, operation: str, payload_json: str) -> str:
-    """Run one operation on the engine host; always returns a JSON envelope."""
+    """Refuse local execution of every protocol-v2 decision; only TS is authoritative."""
     try:
         if operation not in RUN_OPERATIONS:
             raise EngineError(f"Unknown operation: {operation!r}")
         payload = json.loads(payload_json)
         if not isinstance(payload, dict):
             raise EngineError("Payload must be a JSON object")
-        # Never dispatch protocol-v2 decisions through the legacy Python shell.
-        # The only executable authority is the TypeScript Worker engine.
         raise UnsupportedByLocalAuthority(
             f"{operation!r} is decided by the TypeScript engine; use AuthoritativeEngine transport"
-        )
-        return json.dumps(
-            {"ok": True, "result": result, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
-            ensure_ascii=False,
-            allow_nan=False,
         )
     except EngineError as exc:
         return json.dumps(
             {"ok": False, "code": exc.code, "message": str(exc), "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
             ensure_ascii=False,
         )
-    except (TypeError, ValueError) as exc:  # bad arguments or malformed JSON
+    except (TypeError, ValueError) as exc:
         return json.dumps(
             {"ok": False, "code": "INVALID_REQUEST", "message": type(exc).__name__, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
             ensure_ascii=False,
@@ -108,9 +101,6 @@ class RemoteEngine:
 
     async def recover_run(self, owner_id: str, run_id: str) -> dict[str, Any]:
         return await self._call(owner_id, "recover_run", run_id=run_id)
-
-    async def contract_negotiate(self, owner_id: str, **kwargs: Any) -> dict[str, Any]:
-        return await self._call(owner_id, "contract_negotiate", **kwargs)
 
     async def list_runs(self, owner_id: str, **kwargs: Any) -> dict[str, Any]:
         return await self._call(owner_id, "list_runs", **kwargs)
