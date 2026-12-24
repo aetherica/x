@@ -65,6 +65,14 @@ class ContractIncompatible(AuthorityError):
     code = "CONTRACT_INCOMPATIBLE"
 
 
+class AuthorityRejected(AuthorityError):
+    """A structured error returned by the authoritative TypeScript engine."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class AuthoritativeEngine:
     """Delegating client for the TypeScript engine; it never decides anything."""
 
@@ -97,7 +105,7 @@ class AuthoritativeEngine:
         if not isinstance(response, dict):
             raise AuthorityUnavailable("The authoritative engine returned a non-object envelope")
         if not response.get("ok"):
-            raise AuthorityUnavailable(str(response.get("message") or response.get("code") or "Engine error"))
+            raise AuthorityRejected(str(response.get("code") or "ENGINE_ERROR"), str(response.get("message") or "Engine error"))
         if response.get("contract_version") != self._expected:
             raise ContractIncompatible(
                 f"The authoritative engine answered contract {response.get('contract_version')!r}; "
