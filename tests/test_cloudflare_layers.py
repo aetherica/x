@@ -7,9 +7,9 @@ import json
 import sqlite3
 import unittest
 
-from rigorx.do_store import DurableObjectRunStore
 from rigorx.authority import AuthorityRejected
 from rigorx.contracts_generated import CONTRACT_PROTOCOL_VERSION, CONTRACT_VERSION
+from rigorx.do_store import DurableObjectRunStore
 from rigorx.engine_rpc import RUN_OPERATIONS, RemoteEngine, dispatch
 from rigorx.host_engine import RELAXED_TEXT_POLICY, HostEngine
 from rigorx.run_store import EventIntegrityError, RevisionConflict, RunNotFound
