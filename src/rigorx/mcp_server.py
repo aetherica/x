@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import __version__
+from .authority import AuthorityError
 from .host_engine import EngineError, HostEngine
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -114,7 +115,7 @@ def build_server(
             if inspect.isawaitable(result):
                 result = await result
             return result
-        except EngineError as exc:
+        except (EngineError, AuthorityError) as exc:
             raise ToolError(f"{exc.code}: {exc}") from None
 
     @server.tool(name="rigorx_route", title="Suggest analysis route", annotations=read_only)
