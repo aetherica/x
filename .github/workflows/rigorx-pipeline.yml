@@ -2,7 +2,7 @@ name: RIGOR-X Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, recovery/x-architecture-20261224]
     paths:
       - "src/rigorx/**"
       - "tests/**"
