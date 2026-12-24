@@ -7,7 +7,7 @@
   },
   "contracts": {
     "engine_protocol": "2.0.0",
-    "gate": "2.1.0",
+    "gate": "2.2.0",
     "core_mcp_protocol": "2026-07-28",
     "browser_mcp_protocol": "2025-11-25",
     "core_resource_path": "/mcp",
@@ -186,7 +186,10 @@
       "ingress_entrypoint": "browser/api/ingress.ts",
       "ingress_canonical_issuer": "https://x.aetherica.workers.dev",
       "ingress_browser_mcp_gated": true,
-      "ingress_identity_paths": ["/health", "/version"],
+      "ingress_identity_paths": [
+        "/health",
+        "/version"
+      ],
       "ingress_render_probe_env": "AETHERICA_INGRESS_PROBE_RENDER",
       "ingress_verification": {
         "mode": "read-only",
