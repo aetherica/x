@@ -429,10 +429,14 @@ test("L06: unchecked, partially checked, and checked sources are distinguished",
 	v = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0]!, r.ev[1]!] }]) as any).result;
 	assert.equal(check(v, "sources_checked").passed, true);
 	assert.equal(check(v, "independent_sources").passed, true);
-	assert.equal(check(v, "claim_support_not_independently_established").passed, false);
-	assert.equal(v.passed, false); // retrieval and independence do not establish semantic support
+	// Retrieval and independence do not establish semantic support, but that is reported as a
+	// separate assurance label, not turned into a second, unsatisfiable gate at L06.
+	assert.equal(check(v, "semantic_assurance_recorded").passed, true);
+	assert.equal(v.semantic_assurance, "NOT_INDEPENDENTLY_REVIEWED");
+	assert.equal(v.passed, true);
 	assert.ok(v.epistemic_boundary.some((x: string) => x.startsWith("SOURCE_RESOLUTION_IS_NOT_CLAIM_SUPPORT")));
 	assert.ok(v.epistemic_boundary.some((x: string) => x.startsWith("REAL_WORLD_TRUTH_IS_NOT_ESTABLISHED")));
+        assert.ok(v.epistemic_boundary.some((x: string) => x.startsWith("SEMANTIC_ASSURANCE_IS_NOT_INDEPENDENTLY_REVIEWED")));
 });
 
 test("L06: checked mirrors remain one origin and a later failed re-check invalidates prior success", () => {

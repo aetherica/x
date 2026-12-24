@@ -1,0 +1,29 @@
+{
+  "document": "delivery",
+  "value": {
+    "status": "DELIVERED_WITH_LIMITATIONS",
+    "disclosure_text": "Delivered with limitations: this result is issued together with the disclosures below.",
+    "disclosures": {
+      "unmet_requirements": [
+        "req-2"
+      ],
+      "missing_capabilities": [
+        "web_search"
+      ],
+      "unverified_assumptions": [],
+      "broken_scenarios": [
+        "sc-1"
+      ],
+      "unknown_values": [
+        "c-3"
+      ],
+      "single_origin_requirements": [
+        "req-3"
+      ]
+    },
+    "engine_limitations": [
+      "planned operations not done: op-3"
+    ],
+    "validation": "failed"
+  }
+}

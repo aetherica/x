@@ -13,6 +13,7 @@ const NODE = process.argv.includes("--node");
 const port = NODE ? 8796 : 8795;
 const base = `http://127.0.0.1:${port}`;
 const STATIC = "static-token-that-must-not-work-0001";
+const contract = JSON.parse(readFileSync(new URL("../../../../contracts/protocol-v2/contract.json", import.meta.url), "utf8"));
 // The Worker now needs the shared PostgreSQL schema (the same rigorx_private tables as the Node
 // runtime). Local wrangler dev gets a disposable connection string; CI provides a local PostgreSQL.
 const PG_URL = process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE ?? process.env.PG_TEST_URL ?? "postgres://postgres:ci-local-only@127.0.0.1:5432/postgres";
@@ -128,8 +129,8 @@ try {
 		assert.equal(v.status, 200);
 		assert.equal(v.headers.get("cache-control"), "no-store");
 		const j = await v.json();
-		assert.equal(j.engine_protocol, "2.0.0");
-		assert.equal(j.gate, "2.2.0");
+		assert.equal(j.engine_protocol, contract.protocol_version);
+		assert.equal(j.gate, contract.gate_version);
 		assert.equal(typeof j.browser_gateway_enabled, "boolean");
 		assert.equal(j.config_rejected, 1); // RIGORX_RETRY_MAX_ATTEMPTS=99 is outside 1..5
 		assert.match(j.resilience_policy, /^[0-9a-f]{8}$/);

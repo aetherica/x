@@ -1,0 +1,37 @@
+{
+  "document": "operation_graph",
+  "value": {
+    "operations": [
+      {
+        "id": "op-1",
+        "capability": "web_search",
+        "depends_on": [],
+        "parallel_group": null,
+        "completion_condition": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "chars": 42
+        },
+        "requirement_ids": [
+          "req-1"
+        ],
+        "tier": "A1"
+      },
+      {
+        "id": "op-2",
+        "capability": "code_execution",
+        "depends_on": [
+          "op-1"
+        ],
+        "parallel_group": "g1",
+        "completion_condition": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "chars": 42
+        },
+        "requirement_ids": [
+          "req-2"
+        ],
+        "tier": "A4"
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "document": "verification_receipt",
+  "value": {
+    "receipt_version": "1",
+    "contract_version": "2.1.0",
+    "gate_version": "2.3.0",
+    "run_id": "rx_abcdefghijklmnopqrstuvwx",
+    "issued_at": "2026-12-01T00:00:00.000Z",
+    "passed": true,
+    "answers_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "epistemic_boundary_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "semantic_assurance": "NOT_INDEPENDENTLY_REVIEWED",
+    "receipt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

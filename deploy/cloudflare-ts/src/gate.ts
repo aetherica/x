@@ -4,20 +4,24 @@
 // consistent, never that its claims are true. Engine-verified receipts (rigorx_compute,
 // rigorx_check_source) raise the reported verification level.
 import { DISQUALIFYING_STATUSES, SUPPORTING_STATUSES, levelRank, type VerificationLevel } from "./protocol.ts";
+import type { ContractSemanticAssurance } from "./contracts.generated.ts";
 import type { EvidenceRecord, RunState } from "./run.ts";
 import { UNKNOWN_VALUES, approvalProblems, dependencyProblems, type Claim, type Requirement } from "./ledger.ts";
 import { evidenceIds, ident, invalid, list, object, type Json, type JsonObject } from "./text.ts";
 import { ComputeError, dimString, parseUnit } from "./compute.ts";
 import { UNCORROBORATED_LAYERS, checkSummary, currentSourceCheck, independenceGroups, latestChecks, sourceIdentity, type DomainId } from "./sources.ts";
 
-/** 2.2.0 (2026-12-09): current engine-created source checks, checked-only independence,
- * explicit uncertainty gates and an honest semantic-review trust boundary. */
-export const GATE_VERSION = "2.2.0";
+/** 2.3.0 (2026-12-24): the L06 semantic-assurance conflation is fixed. A structural gate pass
+ * establishes record completeness and consistency; it never stands in for independent semantic
+ * review. Requirement-level corroboration replaces the unconditional two-source rule. */
+export const GATE_VERSION = "2.3.0";
 export const ACTION = "HOST_REPORTED_ACTION";
 export const COMPUTE = "COMPUTE_RECEIPT";
 export const SOURCE_CHECK = "SOURCE_CHECK";
 /** Host-recorded evidence of the user's approval for an A4/A5 operation (directive §15). */
 export const USER_APPROVAL = "USER_APPROVAL";
+/** Host-recorded claim that an independent reviewer checked one claim's semantic support. */
+export const SEMANTIC_REVIEW = "SEMANTIC_REVIEW";
 /** Evidence types only the engine creates. */
 export const ENGINE_TYPES: ReadonlySet<string> = new Set([ACTION, COMPUTE, SOURCE_CHECK]);
 
@@ -86,6 +90,10 @@ export interface GateResult {
 	/** Requirements that are not met, including partial ones (to be disclosed at DELIVER). */
 	unmet: string[];
 	epistemic_boundary: string[];
+	/** Structural coverage and semantic assurance are separate facts; this is never a pass proxy. */
+	semantic_assurance: ContractSemanticAssurance;
+	/** Met requirements that asked for one origin; DELIVER must disclose them by ID. */
+	corroboration_limitations: string[];
 }
 
 export function runGate(run: RunState, answers: Answer[], at: Date): GateResult {
@@ -251,35 +259,29 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 	}
 	// 13. L04+: the assumptions register was submitted.
 	if (rank >= 4) add("assumptions_registered", run.ledger.evaluation?.assumptions ? [] : ["EVALUATE_EVIDENCE submitted no assumptions register"]);
-	// 14. L06: two independent source groups per met requirement (canonical source identity: the
-	// same DOI, the same canonical article, mirrors, syndicated copies and one wire story count once;
-	// sources.ts), and every numeric claim bearing on a met requirement cites a computation receipt
-	// that checked the claim's own value (B2).
+	// 14. L06: requirement-level corroboration, numeric claims bound to their computation, and a
+	// separate semantic-assurance verdict. Structural coverage and semantic support are distinct.
 	if (rank >= 6) {
 		const sourceRecords = (a: Answer) => [...allOf(a)].map((id) => evidence.get(id)!).filter((e) => !ENGINE_TYPES.has(e.type) && e.type !== USER_APPROVAL);
-		// Every external input relied upon by a met L06 requirement needs a current engine-created
-		// retrieval receipt. A successful receipt proves retrieval, not semantic support or truth.
 		add("sources_checked", metAnswers.flatMap((a) => {
 			const r = byId.get(a.id)!;
 			return sourceRecords(a).filter((e) => currentSourceCheck(run.evidence, e.id, at, r.max_age_days) === null)
 				.map((e) => `${a.id}: ${e.id} has no current successful engine-created SOURCE_CHECK receipt`);
 		}));
-		add("independent_sources", metAnswers.map((a) => {
+		// Only requirements registered with corroboration "independent_origins" need two independent
+		// origins. "single_origin" requirements pass structurally and are disclosed at DELIVER by ID.
+		add("independent_sources", metAnswers.filter((a) => byId.get(a.id)!.corroboration === "independent_origins").map((a) => {
 			const r = byId.get(a.id)!;
 			const records = sourceRecords(a).filter((e) => currentSourceCheck(run.evidence, e.id, at, r.max_age_days) !== null);
 			const groups = independenceGroups(records.map((e) => sourceIdentity(e, sourceChecks.get(e.id))));
 			return groups.length < 2 ? `${a.id} cites fewer than two checked independent sources (${groups.length} independent group${groups.length === 1 ? "" : "s"}: ${groups.map((g) => g.key).join("; ") || "none"})` : null;
 		}).filter((p): p is string => p !== null));
-		// User/model-supplied claim labels are not independent semantic review. This engine has no
-		// authenticated reviewer receipt or entailment adjudicator yet; never turn labels into truth.
-		add("claim_support_not_independently_established", claims.filter((c) => linkedToMet.has(c.id) && SUPPORTING_STATUSES.has(c.status))
-			.map((c) => `claim ${c.id} is labelled ${c.status} by the host/model; no independent semantic-review receipt exists (source retrieval and quote presence do not prove entailment)`));
-		// A recorded ambiguity has no structured resolution receipt in protocol v2. Treat it as open
-		// at L06; re-enter QUERY and explicitly resolve/restate it before any unconditional decision.
-		add("query_ambiguities_resolved", (run.ledger.query?.ambiguities ?? []).map((a, i) =>
-			`QUERY ambiguity #${i + 1} (sha256 ${a.sha256.slice(0, 12)}) has no recorded resolution`));
-		// Explicit premises may be used conditionally, but an unverified assumption cannot support
-		// an unconditional L06 decision.
+		// A host-recorded review receipt is checked for binding only; this engine has no independent
+		// entailment adjudicator, so a supporting claim label alone never becomes semantic assurance.
+		add("semantic_review_receipts_bound", semanticReviewProblems(evidence));
+		const resolvedIds = new Set((run.ledger.query?.resolutions ?? []).filter((r) => r.resolution !== "open").map((r) => r.id));
+		add("query_ambiguities_resolved", (run.ledger.query?.ambiguities ?? []).filter((a) => !resolvedIds.has(a.id))
+			.map((a) => `QUERY ambiguity ${a.id} (sha256 ${a.text.sha256.slice(0, 12)}) has no recorded resolution`));
 		const assumptions = run.ledger.evaluation?.assumptions ?? [];
 		add("unverified_assumptions_blocked", assumptions.filter((a) => a.status !== "verified")
 			.map((a) => `assumption ${a.id} is ${a.status}: its consequence digest is ${a.consequence_if_false.sha256.slice(0, 12)}`));
@@ -303,6 +305,16 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 		}).filter((p): p is string => p !== null));
 	}
 
+	const semantic = semanticAssurance(metAnswers, claims, linked, run.evidence);
+	add("semantic_assurance_recorded", [], {
+		status: semantic,
+		boundary: "STRUCTURAL_COVERAGE_IS_NOT_SEMANTIC_SUPPORT: a passed gate records complete, consistent answers; it does not establish that any source entails any claim.",
+		independent_review_receipt: semantic === "HOST_CLAIMED_INDEPENDENT_REVIEW" || semantic === "INDEPENDENTLY_REVIEWED",
+	});
+	const corroborationLimitations = metAnswers
+		.filter((a) => byId.get(a.id)!.corroboration === "single_origin")
+		.map((a) => a.id);
+
 	const passed = checks.every((c) => c.passed === true);
 	const epistemic_boundary = [
 		"SOURCE_RESOLUTION_IS_NOT_CLAIM_SUPPORT: SOURCE_CHECK proves retrieval and metadata capture only.",
@@ -310,8 +322,48 @@ export function runGate(run: RunState, answers: Answer[], at: Date): GateResult 
 		"REAL_WORLD_TRUTH_IS_NOT_ESTABLISHED: neither source retrieval nor exact-quote presence proves semantic entailment or real-world truth.",
 		"ASSUMPTION_STATUS_IS_HOST_ASSESSED: a verified assumption label is still supplied by the host; inspect its evidence and consequences.",
 		"INDEPENDENCE_IS_NOT_TRUTH: two distinct checked origins reduce single-source risk but can still repeat the same error or share a common cause.",
+		`SEMANTIC_ASSURANCE_IS_${semantic}: structural coverage is not semantic support; only a separate bound review receipt changes this label.`,
 	];
-	return { passed, checks, levels: verificationLevels(requirements, answered, run, passed, at), unmet, epistemic_boundary };
+	return {
+		passed, checks, levels: verificationLevels(requirements, answered, run, passed, at), unmet, epistemic_boundary,
+		semantic_assurance: semantic, corroboration_limitations: corroborationLimitations,
+	};
+}
+
+/** A review receipt must bind to one claim and the exact reviewed text; binding is structural only. */
+function semanticReviewProblems(evidence: ReadonlyMap<string, EvidenceRecord>): string[] {
+	const problems: string[] = [];
+	for (const e of evidence.values()) {
+		if (e.type !== SEMANTIC_REVIEW) continue;
+		const d = e.details;
+		if (typeof d.claim_id !== "string" || !d.claim_id) { problems.push(`${e.id}: a SEMANTIC_REVIEW must name claim_id`); continue; }
+		if (typeof d.content_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(d.content_sha256)) { problems.push(`${e.id}: a SEMANTIC_REVIEW must carry the reviewed content_sha256`); continue; }
+		if (d.independence !== "independent") problems.push(`${e.id}: a SEMANTIC_REVIEW must record independence: "independent"`);
+	}
+	return problems;
+}
+
+/**
+ * Structural coverage and semantic assurance are different facts (2026-12-24 audit). A supporting
+ * claim label supplied by the host/model is NOT independent semantic review, but that does not make
+ * a structurally valid run invalid: the run passes, and its assurance label stays
+ * NOT_INDEPENDENTLY_REVIEWED. Only a bound SEMANTIC_REVIEW receipt raises it, and only to
+ * HOST_CLAIMED_INDEPENDENT_REVIEW until an engine-verified reviewer exists.
+ */
+export function semanticAssurance(
+	metAnswers: Answer[], claims: Claim[], linked: (a: Answer) => Claim[],
+	runEvidence: EvidenceRecord[],
+): ContractSemanticAssurance {
+	if (!metAnswers.length) return "NOT_APPLICABLE";
+	const bearing = new Set(metAnswers.flatMap((a) => linked(a)).map((c) => c.id));
+	const supporting = claims.filter((c) => bearing.has(c.id) && SUPPORTING_STATUSES.has(c.status));
+	if (!supporting.length) return "NOT_INDEPENDENTLY_REVIEWED";
+	for (const c of supporting) {
+		const reviews = runEvidence.filter((e) => e.type === SEMANTIC_REVIEW && e.details.claim_id === c.id && e.details.content_sha256 === c.text.sha256 && e.details.independence === "independent");
+		if (reviews.some((r) => r.verification === "ENGINE_VERIFIED")) return "INDEPENDENTLY_REVIEWED";
+		if (reviews.length) return "HOST_CLAIMED_INDEPENDENT_REVIEW";
+	}
+	return "NOT_INDEPENDENTLY_REVIEWED";
 }
 
 /** Highest verification level reached per answered requirement. */

@@ -1,0 +1,13 @@
+{
+  "document": "request",
+  "value": {
+    "contract_version": "2.1.0",
+    "operation": "submit_stage",
+    "owner_id": "google:123",
+    "payload": {
+      "run_id": "rx_abcdefghijklmnopqrstuvwx",
+      "stage": "QUERY"
+    },
+    "idempotency_key": "0f8fad5b-d9cb-469f-a165-70867728950e"
+  }
+}

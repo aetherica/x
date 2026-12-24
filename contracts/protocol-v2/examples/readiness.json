@@ -1,0 +1,28 @@
+{
+  "document": "readiness",
+  "value": {
+    "run_id": "rx_abcdefghijklmnopqrstuvwx",
+    "status": "NOT_READY",
+    "dry_run": true,
+    "requirements": [
+      {
+        "id": "req-1",
+        "importance": "must",
+        "status": "NEEDS_EVIDENCE",
+        "corroboration": "independent_origins",
+        "evidence_ids": [],
+        "independent_origins": 0,
+        "reasons": [
+          "req-1 cites no evidence"
+        ],
+        "semantic_assurance": "NOT_APPLICABLE"
+      }
+    ],
+    "blockers": [
+      "req-1 cites no evidence"
+    ],
+    "evidence_linked": true,
+    "semantic_assurance": "NOT_APPLICABLE",
+    "would_pass": false
+  }
+}

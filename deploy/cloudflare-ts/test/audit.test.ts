@@ -166,10 +166,21 @@ test("B2 a matching computation passes the numeric subcheck; semantic support re
 		extra: (rr) => [good.ok("compute", { run_id: rr.id, expression: "P * t", variables: { P: { value: 6, unit: "kW" }, t: { value: 7, unit: "1" } }, expect: { value: 42, unit: "kW", rel_tol: 1e-9 } }).evidence_id],
 		claims: (ev, extra) => [{ id: "C1", text: "The measured output is 42 kilowatts in total", status: "VERIFIED", evidence_ids: [ev[0], ev[1], extra[0]], requirement_ids: ["R1"], value: { status: "KNOWN", number: 42, unit: "kW" } }],
 	});
+	// L06 needs a current engine-created retrieval receipt for each cited source.
+	for (const [i, id] of r.ev.entries()) {
+		const url = `https://source${i}.example.org/doc`;
+		good.ok("record_source_check", { run_id: r.id, evidence_id: id, check: {
+			ok: true, requested: url, resolved_url: url, final_url: url, redirects: [], status: 200, content_type: "text/html",
+			bytes: 512, truncated: false, sha256: String(i + 1).repeat(64), metadata: { title: "fixture" }, injection_signals: [],
+			checked_at: new Date().toISOString(), error: null,
+		} });
+	}
 	const goodResult = (r.verify([{ id: "R1", met: true, evidence_ids: [r.ev[0], r.ev[1]] }]) as any).result;
 	assert.equal(check(goodResult, "numeric_claims_computed").passed, true);
-	assert.equal(check(goodResult, "claim_support_not_independently_established").passed, false);
-	assert.equal(goodResult.passed, false); // arithmetic is correct, but no independent semantic-review receipt exists
+	// Structural validation passes; semantic assurance is a separate, explicitly reported fact.
+	assert.equal(check(goodResult, "semantic_assurance_recorded").passed, true);
+	assert.equal(goodResult.semantic_assurance, "NOT_INDEPENDENTLY_REVIEWED");
+	assert.equal(goodResult.passed, true);
 	const bad = harness();
 	const s = toValidate(bad, "L06_HYPER_RIGOROUS", {
 		extra: (rr) => [bad.ok("compute", { run_id: rr.id, expression: "6 [kW] * 7", expect: { value: 42, unit: "kW" } }).evidence_id],
