@@ -12,6 +12,11 @@ on:
       - "deploy/release-manifest.json"
       - ".github/workflows/cloudflare-production-release.yml"
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy the coordinated X release after private XR compatibility and acceptance gates pass"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -59,6 +64,7 @@ jobs:
           npm test
   deploy:
     needs: verify
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}
     runs-on: ubuntu-latest
     environment: production
     steps:
