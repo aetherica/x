@@ -19,6 +19,7 @@ import { runSourceCheck, sharedRegistry } from "./source.ts";
 import { runVerifyClaim } from "./claim.ts";
 import { policyDigest, policyFromEnv } from "./resilience.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
+import { CONTRACT_VERSION } from "./contract.ts";
 import { GATE_VERSION } from "./gate.ts";
 import type { JsonObject } from "./text.ts";
 import { isSuspended } from "./index-helpers.ts";
@@ -82,7 +83,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 
 	function version(env: Env) {
 		const v = platform.version(env);
-		return { server: SERVER_VERSION, engine_protocol: PROTOCOL_VERSION, gate: GATE_VERSION, worker_version_id: v?.id ?? null, worker_version_tag: v?.tag ?? null, worker_version_timestamp: v?.timestamp ?? null, browser_gateway_enabled: platform.browserGatewayEnabled?.(env) ?? false };
+		return { server: SERVER_VERSION, contract_version: CONTRACT_VERSION, engine_protocol: PROTOCOL_VERSION, gate: GATE_VERSION, worker_version_id: v?.id ?? null, worker_version_tag: v?.tag ?? null, worker_version_timestamp: v?.timestamp ?? null, browser_gateway_enabled: platform.browserGatewayEnabled?.(env) ?? false };
 	}
 
 	function backend(env: Env, rid: string): EngineBackend {
