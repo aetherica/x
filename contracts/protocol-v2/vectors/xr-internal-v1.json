@@ -1,0 +1,25 @@
+{
+  "$comment": "Deterministic xr-internal-v1 (envelope 2) test vector. XR's verifier must reproduce this signature from the five-field signing input.",
+  "protocol": "xr-internal-v1",
+  "envelope_version": "2",
+  "caller": "rigorx-mcp",
+  "timestamp": 1798000000,
+  "request_id": "req-01HQ2W3X4Y5Z6A7B8C9D0E1F2G",
+  "secret_utf8": "0123456789abcdef0123456789abcdef",
+  "body": "{\"owner_id\":\"google:123\",\"operation\":\"vector_memory_search\",\"args\":{\"query\":\"contract drift\"}}",
+  "body_sha256": "1ddd54b608937983e51d8f1ccda3302c5b1fac29fb429110dfd0173c8011fc17",
+  "signing_input": "xr-internal-v1\nrigorx-mcp\n1798000000\nreq-01HQ2W3X4Y5Z6A7B8C9D0E1F2G\n1ddd54b608937983e51d8f1ccda3302c5b1fac29fb429110dfd0173c8011fc17",
+  "signature_hmac_sha256": "abc9caa05ced38d97b53f20e22daa3fad15bbed8921319c7aed2d86f2af930b6",
+  "headers": {
+    "x-xr-internal-protocol": "xr-internal-v1",
+    "x-xr-internal-caller": "rigorx-mcp",
+    "x-xr-internal-envelope": "2",
+    "x-xr-internal-timestamp": "1798000000",
+    "x-xr-internal-request-id": "req-01HQ2W3X4Y5Z6A7B8C9D0E1F2G",
+    "x-xr-internal-signature": "abc9caa05ced38d97b53f20e22daa3fad15bbed8921319c7aed2d86f2af930b6"
+  },
+  "tamper": {
+    "body_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "must_verify": false
+  }
+}

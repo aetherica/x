@@ -43,6 +43,12 @@ export interface Verification {
 	levels: Record<string, string>;
 	/** Explicit limits of what the deterministic gate has and has not established. */
 	epistemic_boundary?: string[];
+	/** Structural coverage and semantic assurance are separate; this labels the latter only. */
+	semantic_assurance?: string;
+	/** Deterministic, reproducible receipt over the exact answers and evidence. */
+	receipt?: JsonObject;
+	/** Met requirements that declared a single origin and must be disclosed at delivery. */
+	corroboration_limitations?: string[];
 }
 
 export interface RunState {

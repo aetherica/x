@@ -1,0 +1,61 @@
+{
+  "document": "run_view",
+  "value": {
+    "run_id": "rx_abcdefghijklmnopqrstuvwx",
+    "engine_protocol_version": "2.0.0",
+    "contract_version": "2.1.0",
+    "status": "DELIVERED_WITH_LIMITATIONS",
+    "current_stage": null,
+    "stage_status": {
+      "QUERY": "COMPLETED",
+      "CLASSIFY": "COMPLETED",
+      "SELECT_METHODS": "COMPLETED",
+      "ASSESS_COMPLEXITY": "COMPLETED",
+      "IDENTIFY_CAPABILITIES": "COMPLETED",
+      "PLAN": "COMPLETED",
+      "EXECUTE": "COMPLETED",
+      "EVALUATE_EVIDENCE": "COMPLETED",
+      "VALIDATE": "COMPLETED",
+      "STRESS_TEST": "COMPLETED",
+      "OPTIMIZE": "COMPLETED",
+      "DELIVER": "COMPLETED"
+    },
+    "level": "L03_DEEP",
+    "readiness": {
+      "run_id": "rx_abcdefghijklmnopqrstuvwx",
+      "status": "NOT_READY",
+      "dry_run": true,
+      "requirements": [],
+      "blockers": [],
+      "evidence_linked": true,
+      "semantic_assurance": "NOT_APPLICABLE",
+      "would_pass": false
+    },
+    "delivery": {
+      "status": "DELIVERED_WITH_LIMITATIONS",
+      "disclosure_text": "Delivered with limitations: this result is issued together with the disclosures below.",
+      "disclosures": {
+        "unmet_requirements": [
+          "req-2"
+        ],
+        "missing_capabilities": [
+          "web_search"
+        ],
+        "unverified_assumptions": [],
+        "broken_scenarios": [
+          "sc-1"
+        ],
+        "unknown_values": [
+          "c-3"
+        ],
+        "single_origin_requirements": [
+          "req-3"
+        ]
+      },
+      "engine_limitations": [
+        "planned operations not done: op-3"
+      ],
+      "validation": "failed"
+    }
+  }
+}

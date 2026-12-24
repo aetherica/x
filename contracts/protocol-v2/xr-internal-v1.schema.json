@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aetherica.dev/contracts/protocol-v2/2.1.0/xr-internal-v1.schema.json",
+  "title": "xr-internal-v1 authenticated private dispatch envelope",
+  "description": "The only authenticated path from the public X Worker to the private XR service. protocol + caller + timestamp + request_id + body SHA-256, all covered by HMAC-SHA256. A four-field envelope without a request ID is legacy and is never accepted silently.",
+  "type": "object",
+  "required": ["document"],
+  "properties": {
+    "document": { "enum": ["dispatch", "capabilities", "response", "envelope"] }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "document": { "const": "envelope" },
+        "headers": {
+          "type": "object",
+          "required": ["x-xr-internal-protocol", "x-xr-internal-caller", "x-xr-internal-envelope", "x-xr-internal-timestamp", "x-xr-internal-request-id", "x-xr-internal-signature"],
+          "properties": {
+            "x-xr-internal-protocol": { "const": "xr-internal-v1" },
+            "x-xr-internal-caller": { "enum": ["rigorx-mcp", "rigorx-xr"] },
+            "x-xr-internal-envelope": { "const": "2" },
+            "x-xr-internal-timestamp": { "type": "string", "pattern": "^[1-9][0-9]{8,12}$" },
+            "x-xr-internal-request-id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}$" },
+            "x-xr-internal-signature": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          },
+          "additionalProperties": false
+        },
+        "body_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "signing_input": { "type": "string", "description": "protocol \\n caller \\n timestamp \\n request_id \\n body_sha256" }
+      },
+      "required": ["document", "headers", "body_sha256", "signing_input"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "document": { "const": "dispatch" },
+        "owner_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "operation": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "args": { "type": "object" }
+      },
+      "required": ["document", "owner_id", "operation", "args"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "document": { "const": "capabilities" },
+        "request_id": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "protocol": { "const": "xr-internal-v1" },
+        "contract_version": { "type": "string" },
+        "capabilities": { "type": "array", "items": { "type": "string" } },
+        "semantic_review": { "type": "boolean" },
+        "vector_memory": { "type": "boolean" }
+      },
+      "required": ["document", "request_id", "protocol", "contract_version", "capabilities"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "document": { "const": "response" },
+        "ok": { "type": "boolean" },
+        "request_id": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "result": { "type": "object" },
+        "error": { "type": "string" }
+      },
+      "required": ["document", "ok", "request_id"],
+      "additionalProperties": false
+    }
+  ]
+}

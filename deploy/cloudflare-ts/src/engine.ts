@@ -20,7 +20,12 @@ import {
 	STAGE_LEDGER_KEY, UNKNOWN_VALUES, capabilitiesContract, classifyContract, complexityContract, deliveryContract, evaluationContract,
 	executeContract, methodsContract, operationDigest, optimizeContract, planContract, queryContract, stressContract, type ContractContext,
 } from "./ledger.ts";
-import { ACTION, COMPUTE, ENGINE_TYPES, GATE_VERSION, SOURCE_CHECK, USER_APPROVAL, parseAnswers, runGate, unresolvedActions } from "./gate.ts";
+import { ACTION, COMPUTE, ENGINE_TYPES, GATE_VERSION, SEMANTIC_REVIEW, SOURCE_CHECK, USER_APPROVAL, parseAnswers, runGate, unresolvedActions } from "./gate.ts";
+import { computeReadiness } from "./readiness.ts";
+import { recoverRunState } from "./recovery.ts";
+import { buildVerificationReceipt } from "./receipt.ts";
+import { CONTRACT_VERSION, deliveryDisclosure, negotiateContract } from "./contract.ts";
+import type { ContractDeliveryStatus } from "./contracts.generated.ts";
 import { DOMAINS, DOMAIN_IDS, assessSources, canonicalRef, parseDomainInput } from "./sources.ts";
 import { SUPPORTING_STATUSES } from "./protocol.ts";
 import { ComputeError, compute, type ComputeInput } from "./compute.ts";
@@ -74,7 +79,7 @@ export const DEFAULT_LIMITS: QuotaLimits = { callsPerDay: 2_000, runsPerDay: 100
  * external request; recording the result afterwards (record_source_check) is not charged again.
  */
 export const METERED_OPERATIONS: ReadonlySet<string> = new Set([
-	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "reenter", "cancel_run",
+	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "deliver_run", "recover_run", "reenter", "cancel_run",
 	"compute", "evidence_for_check", "reserve_fetch", "memory_topic", "memory_write", "request_approval",
 ]);
 /**
@@ -84,11 +89,11 @@ export const METERED_OPERATIONS: ReadonlySet<string> = new Set([
  */
 export const RATE_LIMITED_OPERATIONS: ReadonlySet<string> = new Set([
 	"get_run", "list_runs", "usage", "profile", "delete_run", "memory_recall", "memory_delete", "assess_sources",
-	"delete_account_data", "approval_view", "approval_decide",
+	"delete_account_data", "approval_view", "approval_decide", "readiness", "contract_negotiate",
 ]);
 /** Operations that accept an idempotency_key (state-changing calls a client may retry after a lost answer). */
 export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
-	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "reenter", "cancel_run", "delete_run",
+	"start_run", "submit_stage", "record_evidence", "report_action", "verify", "deliver_run", "recover_run", "reenter", "cancel_run", "delete_run",
 	"compute", "memory_topic", "memory_write", "memory_delete", "request_approval", "vector_memory_write",
 ]);
 /** USER_APPROVAL evidence is valid for this long after it is recorded (audit finding B1). */
@@ -221,6 +226,15 @@ export class HostEngine {
 		const summary = text("summary", args.summary, this.maxTextChars);
 		assertActive(run);
 		resume(run);
+		// A repeated EXECUTE report that changes nothing is a retry, not new work: return the
+		// existing execution instead of appending a duplicate stage event, even if the stage has
+		// already advanced (a lost response must not turn a completed step into a conflict).
+		if (target === "EXECUTE" && run.ledger.execution && args.data !== undefined && args.data !== null) {
+			const retried = executeContract(object("data", jsonish(args.data)), this.ctx(run), new Map(run.evidence.map((x) => [x.id, x])), this.now());
+			if (canonicalJson(retried.operations) === canonicalJson(run.ledger.execution.operations)) {
+				return { ...this.view(run, l.meta), idempotent_replay: true };
+			}
+		}
 		if (target !== run.current_stage) throw conflict(`Current stage is ${run.current_stage}, not ${target}`);
 		if (target === "VALIDATE") throw conflict("VALIDATE is completed only through rigorx_verify");
 		if (args.outcome === "skipped") {
@@ -248,6 +262,7 @@ export class HostEngine {
 			throw invalid(`evidence_type must be an upper-case identifier and not one the engine creates (${[...ENGINE_TYPES].join(", ")})`);
 		}
 		const asOf = this.asOf(args.as_of);
+		const claimSha = digest(claim);
 		const details: JsonObject = { claim_chars: chars(claim) };
 		// Source Intelligence Gate fields (all optional, host-declared and recorded as such).
 		const known = new Set(l.run.evidence.map((e) => e.id));
@@ -292,7 +307,27 @@ export class HostEngine {
 		} else if (has("approves")) {
 			throw invalid("approves is only used with evidence_type USER_APPROVAL");
 		}
-		const e = this.capture(l.run, type, sourceRef, digest(claim), asOf, "HOST_REPORTED", details);
+				// A SEMANTIC_REVIEW is bound to one claim and the exact reviewed text. It remains HOST_REPORTED:
+		// the engine cannot authenticate the reviewer, so it never becomes independent assurance.
+		if (type === SEMANTIC_REVIEW) {
+			const claimId = has("review_claim_id") ? text("review_claim_id", args.review_claim_id, 32) : "";
+			const target = (l.run.ledger.evaluation?.claims ?? []).find((c) => c.id === claimId);
+			if (!target) throw invalid("A SEMANTIC_REVIEW must name the claim it reviewed: review_claim_id=<claim id from EVALUATE_EVIDENCE>");
+			if (has("review_content_sha256") && text("review_content_sha256", args.review_content_sha256, 64) !== target.text.sha256) {
+				throw invalid(`review_content_sha256 must be the SHA-256 of claim ${target.id} as submitted (a review of different text is not a review of this claim)`);
+			}
+			if (args.independence !== "independent") throw invalid('A SEMANTIC_REVIEW must state independence: "independent"; otherwise it is not a semantic review');
+			Object.assign(details, { claim_id: target.id, content_sha256: target.text.sha256, independence: "independent", authenticity: "host_declared" });
+		}
+		// Repeating an identical host evidence call returns the existing record instead of inflating the
+		// ledger with duplicates (approvals and reviews stay single-use records).
+		if (type !== USER_APPROVAL && type !== SEMANTIC_REVIEW) {
+			const duplicate = l.run.evidence.find((x) => x.type === type && x.source_ref === sourceRef && x.claim_sha256 === claimSha
+				&& x.as_of === asOf && canonicalJson(x.details) === canonicalJson(details));
+			if (duplicate) return { evidence_id: duplicate.id, duplicate: true, ...this.view(l.run, l.meta) };
+		}
+		const e = this.capture(l.run, type, sourceRef, claimSha, asOf, "HOST_REPORTED", details);
+
 		const out: JsonObject = { evidence_id: e.id, stage: e.stage, ...this.save(l) };
 		if (type === USER_APPROVAL) out.approval = { approves: details.approves!, expires_at: details.expires_at!, authenticity: "host_declared", single_use: true };
 		return out;
@@ -329,10 +364,16 @@ export class HostEngine {
 		const met = answers.filter((a) => a.met === true).length;
 		const state = JSON.stringify(answers.map((a) => [a.id, a.met, [...a.evidence_ids].sort(), a.items.map((i) => [i.id, [...i.evidence_ids].sort()])]));
 		const loop = this.observeOne(run, "validation", state, met);
+		const receipt = buildVerificationReceipt({
+			run, answers, passed: result.passed, levels: result.levels,
+			epistemicBoundary: result.epistemic_boundary, semanticAssurance: result.semantic_assurance, at,
+		});
 		run.verifications.push({
 			gate_version: GATE_VERSION, passed: result.passed, at: at.toISOString(), checks: result.checks,
 			answers: answers.map((a) => ({ id: a.id, met: a.met, evidence_ids: a.evidence_ids, items: a.items })) as unknown as JsonObject[],
 			levels: result.levels, epistemic_boundary: result.epistemic_boundary,
+			semantic_assurance: result.semantic_assurance, receipt: receipt as unknown as JsonObject,
+			corroboration_limitations: result.corroboration_limitations,
 		});
 		if (result.passed) {
 			completeStage(run, `gate:${GATE_VERSION}:pass`, { unmet: result.unmet as unknown as Json });
@@ -347,7 +388,14 @@ export class HostEngine {
 			event(run, loop.action === "diversify" ? "LOOP_WARNING" : "LOOP_DETECTED", { kind: "validation", action: loop.action, repeats: loop.repeats, reason: loop.reason });
 		}
 		const view = this.save(l);
-		const out: JsonObject = { passed: result.passed, wording: result.passed ? "structurally verified only; semantic support and real-world truth are not engine-verified" : "not verified", checks: result.checks, levels: result.levels, epistemic_boundary: result.epistemic_boundary, ...view };
+		const out: JsonObject = {
+			passed: result.passed,
+			wording: result.passed ? "structurally verified only; semantic support and real-world truth are not engine-verified" : "not verified",
+			checks: result.checks, levels: result.levels, epistemic_boundary: result.epistemic_boundary,
+			semantic_assurance: result.semantic_assurance, corroboration_limitations: result.corroboration_limitations,
+			...view,
+			receipt: receipt as unknown as JsonObject, readiness: computeReadiness(run, answers, at) as unknown as JsonObject,
+		};
 		if (!result.passed && loop.action !== "continue") {
 			out.loop = loopView(loop);
 			out.loop_guidance = loop.action === "stalled"
@@ -370,12 +418,18 @@ export class HostEngine {
 			throw conflict(`You have already re-entered ${args.target_stage} with this trigger and reason ${signal.repeats - 1} times. ${signal.reason}: re-enter with what you will do differently, or deliver what you have with the gap disclosed.`);
 		}
 		const reset = reenter(l.run, args.target_stage, trigger, because);
+		const cleared: string[] = [];
 		for (const s of reset) {
 			const key = STAGE_LEDGER_KEY[s];
-			if (key && s !== "CLASSIFY") delete l.run.ledger[key];
+			if (key && s !== "CLASSIFY" && l.run.ledger[key] !== undefined) { delete l.run.ledger[key]; cleared.push(key); }
 		}
 		if (signal.action === "diversify") event(l.run, "LOOP_WARNING", { kind: "reentry", repeats: signal.repeats, reason: signal.reason });
 		const view = this.save(l);
+		view.reentry = {
+			target: args.target_stage, budget_used: l.run.reentries.used, budget_max: l.run.reentries.max,
+			cleared_ledger_keys: cleared as unknown as Json[], preserved_evidence_count: l.run.evidence.filter((e) => e.type !== ACTION).length,
+			requirements_revised: l.run.requirement_revisions,
+		} as unknown as JsonObject;
 		if (signal.action !== "continue") view.loop = loopView(signal);
 		return view;
 	}
@@ -428,10 +482,10 @@ export class HostEngine {
 				break;
 			case "CLASSIFY": {
 				const { slice, level } = classifyContract(data, ctx, STAKES_FLOOR);
-				const fingerprint = digest(JSON.stringify(slice.requirements.map((r) => [r.id, r.text.sha256, r.importance, r.items.map((i) => i.name.sha256), r.max_age_days])));
+				const fingerprint = digest(JSON.stringify(slice.requirements.map((r) => [r.id, r.text.sha256, r.importance, r.items.map((i) => i.name.sha256), r.max_age_days, r.corroboration])));
 				const previous = run.ledger.classify;
 				if (previous) {
-					const before = digest(JSON.stringify(previous.requirements.map((r) => [r.id, r.text.sha256, r.importance, r.items.map((i) => i.name.sha256), r.max_age_days])));
+					const before = digest(JSON.stringify(previous.requirements.map((r) => [r.id, r.text.sha256, r.importance, r.items.map((i) => i.name.sha256), r.max_age_days, r.corroboration])));
 					if (before !== fingerprint) {
 						run.requirement_revisions += 1;
 						event(run, "REQUIREMENTS_REVISED", { revision: run.requirement_revisions, before: previous.requirements.length, after: slice.requirements.length });
@@ -476,25 +530,7 @@ export class HostEngine {
 			}
 			case "DELIVER": {
 				const delivery = deliveryContract(data, ctx);
-				const required = this.requiredDisclosures(run);
-				const missing: string[] = [];
-				const need = (field: keyof typeof required, given: string[]) => {
-					const absent = required[field].filter((x) => !given.includes(x));
-					if (absent.length) missing.push(`data.${field}: ${absent.join(", ")}`);
-				};
-				need("unmet_requirements", delivery.unmet_requirements);
-				need("missing_capabilities", delivery.missing_capabilities);
-				need("unverified_assumptions", delivery.unverified_assumptions);
-				need("broken_scenarios", delivery.broken_scenarios);
-				need("unknown_values", delivery.unknown_values);
-				if (missing.length) throw invalid(`DELIVER must disclose what is not achieved or not verified. Missing: ${missing.join("; ")}`);
-				run.ledger.delivery = delivery;
-				const limitations = this.engineLimitations(run);
-				const validated = run.stage_status.VALIDATE === "COMPLETED";
-				const disclosed = Object.values(required).some((v) => v.length > 0) || delivery.limitations.length > 0;
-				completeStage(run, ref);
-				run.status = !validated ? "DELIVERED_UNVERIFIED" : limitations.length || disclosed ? "DELIVERED_WITH_LIMITATIONS" : "COMPLETED";
-				event(run, "RUN_DELIVERED", { status: run.status, engine_limitations: limitations as unknown as Json });
+				this.finishDelivery(run, delivery, ref, this.now());
 				return;
 			}
 			default:
@@ -505,22 +541,93 @@ export class HostEngine {
 	}
 
 	/** What DELIVER must disclose, computed from the ledger and the last validation. */
-	private requiredDisclosures(run: RunState): { unmet_requirements: string[]; missing_capabilities: string[]; unverified_assumptions: string[]; broken_scenarios: string[]; unknown_values: string[] } {
+	private requiredDisclosures(run: RunState): { unmet_requirements: string[]; missing_capabilities: string[]; unverified_assumptions: string[]; broken_scenarios: string[]; unknown_values: string[]; single_origin_requirements: string[] } {
 		const last = run.verifications[run.verifications.length - 1];
-		const validated = run.stage_status.VALIDATE === "COMPLETED";
 		const requirements = run.ledger.classify?.requirements ?? [];
-		let unmet: string[] = [];
-		if (validated && last) {
-			const met = new Set((last.answers as unknown as { id: string; met: unknown }[]).filter((a) => a.met === true).map((a) => a.id));
-			unmet = requirements.filter((r) => !met.has(r.id)).map((r) => r.id);
-		}
+		const answered = new Set(((last?.answers ?? []) as unknown as { id: string; met: unknown }[]).filter((a) => a.met === true).map((a) => a.id));
+		// Without a passing validation nothing is established, so every requirement is disclosed as unmet.
+		const unmet = requirements.filter((r) => !answered.has(r.id)).map((r) => r.id);
 		const caps = run.ledger.capabilities;
 		const plan = run.ledger.plan?.operations ?? [];
 		const missingCaps = caps ? (plan.length ? [...new Set(plan.map((o) => o.capability).filter((c) => caps.missing.includes(c)))] : caps.missing) : [];
 		const assumptions = (run.ledger.evaluation?.assumptions ?? []).filter((a) => a.status !== "verified").map((a) => a.id);
 		const scenarios = (run.ledger.stress?.scenarios ?? []).filter((s) => s.outcome !== "survives").map((s) => s.id);
 		const unknownValues = (run.ledger.evaluation?.claims ?? []).filter((c) => c.value && UNKNOWN_VALUES.has(c.value.status)).map((c) => c.id);
-		return { unmet_requirements: unmet, missing_capabilities: missingCaps, unverified_assumptions: assumptions, broken_scenarios: scenarios, unknown_values: unknownValues };
+		const singleOrigin = last?.corroboration_limitations ?? [];
+		return { unmet_requirements: unmet, missing_capabilities: missingCaps, unverified_assumptions: assumptions, broken_scenarios: scenarios, unknown_values: unknownValues, single_origin_requirements: singleOrigin };
+	}
+
+	/**
+	 * Apply a delivery. Structural validation is required for COMPLETED; a failed or absent validation
+	 * is issued as DELIVERED_WITH_LIMITATIONS or DELIVERED_UNVERIFIED with explicit disclosure text.
+	 * There is no path that marks an undisclosed gap as success.
+	 */
+	private finishDelivery(run: RunState, delivery: NonNullable<RunState["ledger"]["delivery"]>, ref: string, at: Date): JsonObject {
+		const required = this.requiredDisclosures(run);
+		const missing: string[] = [];
+		const need = (field: keyof typeof required, given: string[]) => {
+			const absent = required[field].filter((x) => !given.includes(x));
+			if (absent.length) missing.push(`data.${field}: ${absent.join(", ")}`);
+		};
+		need("unmet_requirements", delivery.unmet_requirements);
+		need("missing_capabilities", delivery.missing_capabilities);
+		need("unverified_assumptions", delivery.unverified_assumptions);
+		need("broken_scenarios", delivery.broken_scenarios);
+		need("unknown_values", delivery.unknown_values);
+		need("single_origin_requirements", delivery.single_origin_requirements);
+		if (missing.length) throw invalid(`DELIVER must disclose what is not achieved or not verified. Missing: ${missing.join("; ")}`);
+		run.ledger.delivery = delivery;
+		const last = run.verifications[run.verifications.length - 1];
+		const validation: "passed" | "failed" | "absent" = run.stage_status.VALIDATE === "COMPLETED" && last?.passed ? "passed"
+			: run.stage_status.VALIDATE === "FAILED" || run.status === "VALIDATION_FAILED" ? "failed" : "absent";
+		const limitations = this.engineLimitations(run);
+		const disclosed = Object.values(required).some((v) => v.length > 0) || delivery.limitations.length > 0;
+		const status: ContractDeliveryStatus = validation === "passed"
+			? (limitations.length || disclosed ? "DELIVERED_WITH_LIMITATIONS" : "COMPLETED")
+			: validation === "failed" ? "DELIVERED_WITH_LIMITATIONS" : "DELIVERED_UNVERIFIED";
+		run.current_stage = "DELIVER";
+		run.stage_status.DELIVER = "IN_PROGRESS";
+		completeStage(run, ref, { status });
+		run.status = status;
+		event(run, "RUN_DELIVERED", {
+			status, disclosure_text: deliveryDisclosure(status), validation,
+			engine_limitations: limitations as unknown as Json,
+			disclosed: required as unknown as JsonObject,
+		});
+		return { status, disclosure_text: deliveryDisclosure(status), validation, limitations: limitations as unknown as Json };
+	}
+
+	/** rigorx_deliver: the safe terminal path when validation failed or was not possible. */
+	deliverRun(ownerId: string, runId: unknown, args: Record<string, unknown>): JsonObject {
+		const l = this.load(ownerId, runId);
+		if (TERMINAL.has(l.run.status)) throw conflict(`Run is ${l.run.status}`);
+		const { run_id: _drop, idempotency_key: _key, ...data } = args;
+		const delivery = deliveryContract(data, this.ctx(l.run));
+		const at = this.now();
+		const result = this.finishDelivery(l.run, delivery, "deliver:host_disclosed", at);
+		return { ...result, ...this.save(l) };
+	}
+
+	/** rigorx_readiness: a deterministic dry run; it never validates, records evidence or changes state. */
+	readinessOp(ownerId: string, runId: unknown, requirements?: unknown): JsonObject {
+		const l = this.load(ownerId, runId);
+		const at = this.now();
+		const answers = requirements === undefined || requirements === null ? null : parseAnswers(jsonish(requirements), l.run);
+		const readiness = computeReadiness(l.run, answers, at);
+		if (answers) {
+			const gate = runGate(l.run, answers, at);
+			readiness.would_pass = gate.passed;
+			readiness.blockers = [...new Set([...readiness.blockers, ...gate.checks.filter((c) => c.passed !== true).map((c) => String(c.check))])];
+		}
+		return { ...this.view(l.run, l.meta), readiness: readiness as unknown as JsonObject, contract_version: CONTRACT_VERSION };
+	}
+
+	/** rigorx_recover_run: validate the append-only log and repair derived state, recording every repair. */
+	recoverRun(ownerId: string, runId: unknown): JsonObject {
+		const l = this.load(ownerId, runId);
+		const report = recoverRunState(l.run, this.now());
+		const view = report.status === "RECOVERED" ? this.save(l) : this.view(l.run, l.meta);
+		return { ...view, recovery: report as unknown as JsonObject, recovery_status: report.status, status: report.status, repairs: report.repairs as unknown as Json[] };
 	}
 
 	/** Limitations the engine itself records (not left to the host). */
@@ -1098,10 +1205,11 @@ export class HostEngine {
 			});
 			guidance = (guidance ?? "") + mechanismHint(plan);
 		}
-		const requirements = (run.ledger.classify?.requirements ?? []).map((r) => ({ id: r.id, importance: r.importance, items: r.items.map((i) => i.id), max_age_days: r.max_age_days }));
+		const requirements = (run.ledger.classify?.requirements ?? []).map((r) => ({ id: r.id, importance: r.importance, items: r.items.map((i) => i.id), max_age_days: r.max_age_days, corroboration: r.corroboration }));
 		const view: JsonObject = {
 			run_id: run.run_id,
 			engine_protocol_version: run.protocol,
+			contract_version: CONTRACT_VERSION,
 			status: run.status,
 			current_stage: active ? run.current_stage : null,
 			stage_status: Object.fromEntries(STAGES.map((s) => [s, run.stage_status[s]])),
@@ -1134,9 +1242,25 @@ export class HostEngine {
 			actions_total: actions.length,
 			actions_unresolved: unresolvedActions(run.evidence),
 			verified: !!last && last.passed && run.stage_status.VALIDATE === "COMPLETED",
-			last_verification: last ? { gate_version: last.gate_version, passed: last.passed, checks: last.checks as unknown as Json[], levels: last.levels, epistemic_boundary: last.epistemic_boundary ?? [] } : null,
+			last_verification: last ? {
+				gate_version: last.gate_version, passed: last.passed, checks: last.checks as unknown as Json[], levels: last.levels,
+				epistemic_boundary: last.epistemic_boundary ?? [], semantic_assurance: last.semantic_assurance ?? "NOT_APPLICABLE",
+				corroboration_limitations: (last.corroboration_limitations ?? []) as unknown as Json[],
+				receipt: last.receipt ?? null,
+			} : null,
+			readiness: computeReadiness(run, null, this.now()) as unknown as JsonObject,
 		};
 		if (active && run.current_stage === "DELIVER") view.requires = this.requiredDisclosures(run) as unknown as JsonObject;
+		if (!active) {
+			const status = run.status as ContractDeliveryStatus;
+			view.delivery_status = status;
+			view.disclosure_text = deliveryDisclosure(status);
+			view.delivery = {
+				status, disclosure_text: deliveryDisclosure(status), disclosures: this.requiredDisclosures(run) as unknown as JsonObject,
+				engine_limitations: this.engineLimitations(run) as unknown as Json,
+				validation: run.stage_status.VALIDATE === "COMPLETED" && last?.passed ? "passed" : run.stage_status.VALIDATE === "FAILED" ? "failed" : "absent",
+			} as unknown as JsonObject;
+		}
 		if (!active && run.status !== "CANCELLED") {
 			view.limitations = this.engineLimitations(run);
 			// Host-disclosed limitations are stored as digests only (privacy model), so the view
@@ -1177,6 +1301,7 @@ export const RUN_OPERATIONS = new Set([
 	"list_runs", "usage", "profile", "compute", "evidence_for_check", "record_source_check", "reserve_fetch",
 	"memory_topic", "memory_write", "memory_recall", "memory_delete", "assess_sources",
 	"delete_account_data", "request_approval", "approval_view", "approval_decide",
+	"deliver_run", "readiness", "recover_run", "contract_negotiate",
 ]);
 
 function encodeCursor(updatedAt: string, runId: string): string {
@@ -1202,6 +1327,12 @@ export function dispatch(engine: HostEngine, ownerId: string, operation: string,
 		const p = JSON.parse(payloadJson) as unknown;
 		if (typeof p !== "object" || p === null || Array.isArray(p)) throw new EngineError("Payload must be a JSON object");
 		const a = p as Record<string, unknown>;
+		// Contract negotiation happens before any state is touched. A different major is refused;
+		// an unknown feature is ignored by the server, never guessed at.
+		if (a.contract_version !== undefined && a.contract_version !== null && typeof a.contract_version !== "string") {
+			throw new EngineError("contract_version must be a semantic version string", "CONTRACT_INCOMPATIBLE");
+		}
+		const negotiation = operation === "contract_negotiate" ? negotiateContract(a.requested ?? a.contract_version) : negotiateContract(a.contract_version);
 		// Quota is counted outside the transaction (a refused or failing call is still counted), except
 		// that an idempotent replay is not charged again; see HostEngine.idempotent.
 		const result = engine.idempotent(ownerId, operation, a, () => {
@@ -1234,16 +1365,20 @@ export function dispatch(engine: HostEngine, ownerId: string, operation: string,
 				case "request_approval": return engine.requestApproval(ownerId, a);
 				case "approval_view": return engine.approvalView(ownerId, a);
 				case "approval_decide": return engine.approvalDecide(ownerId, a);
+				case "deliver_run": return engine.deliverRun(ownerId, a.run_id, a);
+				case "readiness": return engine.readinessOp(ownerId, a.run_id, a.requirements);
+				case "recover_run": return engine.recoverRun(ownerId, a.run_id);
+				case "contract_negotiate": return negotiation as unknown as JsonObject;
 				case "delete_run": return engine.deleteRun(ownerId, a.run_id);
 				// Fail closed: an operation added to RUN_OPERATIONS without its own case must never fall
 				// through to a destructive one (2026-11-28 audit).
 				default: throw new EngineError(`Operation not implemented: ${JSON.stringify(operation)}`);
 			}
 		});
-		return JSON.stringify({ ok: true, result });
+		return JSON.stringify({ ok: true, contract_version: CONTRACT_VERSION, protocol_version: PROTOCOL_VERSION, result });
 	} catch (e) {
-		if (e instanceof EngineError) return JSON.stringify({ ok: false, code: e.code, message: e.message });
-		if (e instanceof SyntaxError) return JSON.stringify({ ok: false, code: "INVALID_REQUEST", message: "SyntaxError" });
+		if (e instanceof EngineError) return JSON.stringify({ ok: false, contract_version: CONTRACT_VERSION, protocol_version: PROTOCOL_VERSION, code: e.code, message: e.message });
+		if (e instanceof SyntaxError) return JSON.stringify({ ok: false, contract_version: CONTRACT_VERSION, protocol_version: PROTOCOL_VERSION, code: "INVALID_REQUEST", message: "SyntaxError" });
 		throw e;
 	}
 }

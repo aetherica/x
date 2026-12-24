@@ -5,8 +5,9 @@ owner's Durable Object. The Worker uses ``RemoteEngine``; the Durable Object
 answers with ``dispatch``. Messages are JSON strings so nothing depends on how
 the runtime converts objects across the RPC boundary.
 
-Only the run operations listed in ``RUN_OPERATIONS`` can be called remotely.
-``route`` and ``resolve_commands`` store nothing and run in the front end.
+Only the authoritative operations listed in ``RUN_OPERATIONS`` can be called remotely.
+``route`` and ``resolve_commands`` store nothing and run in the front end. Every
+envelope carries the shared contract and protocol versions.
 """
 from __future__ import annotations
 
@@ -14,19 +15,11 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from .authority import AUTHORITATIVE_OPERATIONS
+from .contracts_generated import CONTRACT_PROTOCOL_VERSION, CONTRACT_VERSION
 from .host_engine import EngineError, HostEngine
 
-RUN_OPERATIONS = frozenset({
-    "start_run",
-    "get_run",
-    "submit_stage",
-    "record_evidence",
-    "report_action",
-    "verify",
-    "reenter",
-    "cancel_run",
-    "delete_run",
-})
+RUN_OPERATIONS = AUTHORITATIVE_OPERATIONS
 
 Transport = Callable[[str, str, str], Awaitable[str]]
 """``transport(owner_id, operation, payload_json) -> response_json``."""
@@ -48,12 +41,28 @@ def dispatch(engine: HostEngine, owner_id: str, operation: str, payload_json: st
         payload = json.loads(payload_json)
         if not isinstance(payload, dict):
             raise EngineError("Payload must be a JSON object")
-        result = getattr(engine, operation)(owner_id, **payload)
-        return json.dumps({"ok": True, "result": result}, ensure_ascii=False, allow_nan=False)
+        method = getattr(engine, operation, None)
+        if method is None:
+            # A local compatibility engine must not fake protocol-v2 work it cannot decide.
+            raise EngineError(
+                f"{operation!r} is decided by the TypeScript engine and is unsupported by this local compatibility host"
+            )
+        result = method(owner_id, **payload)
+        return json.dumps(
+            {"ok": True, "result": result, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
+            ensure_ascii=False,
+            allow_nan=False,
+        )
     except EngineError as exc:
-        return json.dumps({"ok": False, "code": exc.code, "message": str(exc)}, ensure_ascii=False)
+        return json.dumps(
+            {"ok": False, "code": exc.code, "message": str(exc), "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
+            ensure_ascii=False,
+        )
     except (TypeError, ValueError) as exc:  # bad arguments or malformed JSON
-        return json.dumps({"ok": False, "code": "INVALID_REQUEST", "message": type(exc).__name__}, ensure_ascii=False)
+        return json.dumps(
+            {"ok": False, "code": "INVALID_REQUEST", "message": type(exc).__name__, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
+            ensure_ascii=False,
+        )
 
 
 class RemoteEngine:
@@ -92,6 +101,21 @@ class RemoteEngine:
 
     async def verify(self, owner_id: str, run_id: str, **kwargs: Any) -> dict[str, Any]:
         return await self._call(owner_id, "verify", run_id=run_id, **kwargs)
+
+    async def deliver_run(self, owner_id: str, run_id: str, **kwargs: Any) -> dict[str, Any]:
+        return await self._call(owner_id, "deliver_run", run_id=run_id, **kwargs)
+
+    async def readiness(self, owner_id: str, run_id: str, **kwargs: Any) -> dict[str, Any]:
+        return await self._call(owner_id, "readiness", run_id=run_id, **kwargs)
+
+    async def recover_run(self, owner_id: str, run_id: str) -> dict[str, Any]:
+        return await self._call(owner_id, "recover_run", run_id=run_id)
+
+    async def contract_negotiate(self, owner_id: str, **kwargs: Any) -> dict[str, Any]:
+        return await self._call(owner_id, "contract_negotiate", **kwargs)
+
+    async def list_runs(self, owner_id: str, **kwargs: Any) -> dict[str, Any]:
+        return await self._call(owner_id, "list_runs", **kwargs)
 
     async def reenter(self, owner_id: str, run_id: str, **kwargs: Any) -> dict[str, Any]:
         return await self._call(owner_id, "reenter", run_id=run_id, **kwargs)

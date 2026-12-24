@@ -1,0 +1,23 @@
+{
+  "document": "evidence",
+  "value": {
+    "id": "ev-12",
+    "type": "SOURCE",
+    "stage": "EXECUTE",
+    "source_ref": "https://example.org/report",
+    "claim_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "as_of": "2026-12-01T00:00:00.000Z",
+    "verification": "HOST_REPORTED",
+    "details": {
+      "source_layer": "DL09",
+      "origin_ref": "https://wire.example/story",
+      "derived_from": [
+        "ev-11"
+      ],
+      "publisher": "Example News",
+      "access": "public",
+      "primary": false,
+      "claim_chars": 64
+    }
+  }
+}

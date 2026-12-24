@@ -1,0 +1,304 @@
+{
+  "name": "l06-structural-vs-semantic",
+  "description": "Regression fixture for the L06 contradiction: a requirement whose structural coverage and independent origins are complete passes the deterministic gate even when no independent semantic-review receipt exists. Semantic assurance is reported as NOT_INDEPENDENTLY_REVIEWED, never turned into a second unsatisfiable gate. Source presence and exact quotes are not treated as proof of truth.",
+  "steps": [
+    {
+      "op": "start_run",
+      "args": {
+        "task": "Prepare the evidence table for the materials review"
+      },
+      "expect": {
+        "ok": true
+      },
+      "capture": {
+        "run": "run_id"
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "QUERY",
+        "outcome": "completed",
+        "summary": "The review needs a table of two independently checked sources for the stated claim."
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "CLASSIFY",
+        "outcome": "completed",
+        "summary": "One must-requirement is registered at the highest level and needs two independent origins.",
+        "data": {
+          "objective": "Show that the stated materials claim is supported by two independent origins",
+          "deliverable": "A short evidence table with both checked sources",
+          "level": "L06_HYPER_RIGOROUS",
+          "stakes": "high",
+          "requirements": [
+            {
+              "id": "R1",
+              "text": "The materials claim is supported by two independently checked origins",
+              "importance": "must",
+              "corroboration": "independent_origins",
+              "max_age_days": 36500
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "fields": {
+          "level": "L06_HYPER_RIGOROUS",
+          "current_stage": "SELECT_METHODS"
+        }
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "SELECT_METHODS",
+        "outcome": "completed",
+        "summary": "Source review is the method: two independent documents are read and compared.",
+        "data": {
+          "methods": [
+            {
+              "name": "source review",
+              "reason": "the claim rests on independent documents"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "ASSESS_COMPLEXITY",
+        "outcome": "completed",
+        "summary": "The level stays at L06 because a materials decision depends on the claim."
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "IDENTIFY_CAPABILITIES",
+        "outcome": "completed",
+        "summary": "Web search is available and no laboratory capability is needed for this review.",
+        "data": {
+          "available": [
+            "web_search"
+          ],
+          "missing": []
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "record_evidence",
+      "args": {
+        "run_id": "$run",
+        "source_ref": "https://source0.example0.org/doc",
+        "claim": "The first document states the materials claim with its measured values",
+        "as_of": "2026-12-08"
+      },
+      "expect": {
+        "ok": true
+      },
+      "capture": {
+        "s1": "evidence_id"
+      }
+    },
+    {
+      "op": "record_evidence",
+      "args": {
+        "run_id": "$run",
+        "source_ref": "https://source1.example1.org/doc",
+        "claim": "The second document independently states the same materials claim",
+        "as_of": "2026-12-08"
+      },
+      "expect": {
+        "ok": true
+      },
+      "capture": {
+        "s2": "evidence_id"
+      }
+    },
+    {
+      "op": "record_source_check",
+      "args": {
+        "run_id": "$run",
+        "evidence_id": "$s1",
+        "check": {
+          "ok": true,
+          "requested": "https://source0.example0.org/doc",
+          "resolved_url": "https://source0.example0.org/doc",
+          "final_url": "https://source0.example0.org/doc",
+          "redirects": [],
+          "status": 200,
+          "content_type": "text/html",
+          "bytes": 512,
+          "truncated": false,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "metadata": {
+            "title": "Source zero"
+          },
+          "injection_signals": [],
+          "checked_at": "2026-12-08T00:00:00.000Z",
+          "error": null
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "record_source_check",
+      "args": {
+        "run_id": "$run",
+        "evidence_id": "$s2",
+        "check": {
+          "ok": true,
+          "requested": "https://source1.example1.org/doc",
+          "resolved_url": "https://source1.example1.org/doc",
+          "final_url": "https://source1.example1.org/doc",
+          "redirects": [],
+          "status": 200,
+          "content_type": "text/html",
+          "bytes": 512,
+          "truncated": false,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "metadata": {
+            "title": "Source one"
+          },
+          "injection_signals": [],
+          "checked_at": "2026-12-08T00:00:00.000Z",
+          "error": null
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "PLAN",
+        "outcome": "completed",
+        "summary": "Read both documents and record them as separate origins for the claim.",
+        "data": {
+          "operations": [
+            {
+              "id": "op1",
+              "capability": "web_search",
+              "depends_on": [],
+              "completion_condition": "Both independent documents are recorded",
+              "requirement_ids": [
+                "R1"
+              ],
+              "tier": "A1"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "EXECUTE",
+        "outcome": "completed",
+        "summary": "Both documents were read, recorded and checked as separate origins.",
+        "data": {
+          "operations": [
+            {
+              "id": "op1",
+              "status": "done",
+              "evidence_ids": [
+                "$s1",
+                "$s2"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "submit_stage",
+      "args": {
+        "run_id": "$run",
+        "stage": "EVALUATE_EVIDENCE",
+        "outcome": "completed",
+        "summary": "One claim rests on both independent documents; no review receipt is claimed.",
+        "data": {
+          "claims": [
+            {
+              "id": "C1",
+              "text": "The materials claim is stated by two independent documents",
+              "status": "SUPPORTED",
+              "evidence_ids": [
+                "$s1",
+                "$s2"
+              ],
+              "requirement_ids": [
+                "R1"
+              ]
+            }
+          ],
+          "contradictions": [],
+          "assumptions": []
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "op": "verify",
+      "args": {
+        "run_id": "$run",
+        "requirements": [
+          {
+            "id": "R1",
+            "met": true,
+            "evidence_ids": [
+              "$s1",
+              "$s2"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "fields": {
+          "passed": true,
+          "semantic_assurance": "NOT_INDEPENDENTLY_REVIEWED",
+          "current_stage": "STRESS_TEST",
+          "checks.[check=requirements_covered].passed": true,
+          "checks.[check=independent_sources].passed": true,
+          "checks.[check=semantic_assurance_recorded].passed": true
+        }
+      }
+    }
+  ]
+}

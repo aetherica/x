@@ -5,6 +5,7 @@
 import {
 	CLAIM_STATUSES, LEVELS, STAKES, isLevel, levelRank, normalizeLevel, type ClaimStatus, type Level, type Stage, type Stakes,
 } from "./protocol.ts";
+import { AMBIGUITY_RESOLUTIONS, CORROBORATION_MODES } from "./contracts.generated.ts";
 import {
 	chars, digest, evidenceIds, fingerprint, ident, invalid, list, object, oneOf, storedNote, substantial, text,
 	type StoredText, type TextPolicy,
@@ -12,13 +13,20 @@ import {
 import type { EvidenceRecord } from "./run.ts";
 
 export interface RequirementItem { id: string; name: StoredText }
+export type Corroboration = (typeof CORROBORATION_MODES)[number];
+export type AmbiguityResolution = (typeof AMBIGUITY_RESOLUTIONS)[number];
 export interface Requirement {
 	id: string;
 	text: StoredText;
 	importance: "must" | "should";
 	items: RequirementItem[];
 	max_age_days: number | null;
+	/** Only independent_origins requirements need two independent origins at L06. */
+	corroboration: Corroboration;
 }
+export interface Ambiguity { id: string; text: StoredText }
+export interface AmbiguityResolutionRecord { id: string; resolution: AmbiguityResolution; note: StoredText }
+
 export interface Operation {
 	id: string;
 	capability: string;
@@ -45,7 +53,7 @@ export interface Assumption { id: string; text: StoredText; consequence_if_false
 export interface Scenario { id: string; requirement_ids: string[]; failure_mode: StoredText; outcome: "survives" | "breaks" | "unknown"; mitigation: StoredText | null }
 
 export interface Ledger {
-	query?: { constraints: StoredText[]; ambiguities: StoredText[] };
+	query?: { constraints: StoredText[]; ambiguities: Ambiguity[]; resolutions: AmbiguityResolutionRecord[] };
 	classify?: {
 		objective: StoredText; deliverable: StoredText; stakes: Stakes | null; declared_level: Level | null;
 		language: string | null; requirements: Requirement[];
@@ -60,7 +68,7 @@ export interface Ledger {
 	optimize?: { changed: boolean; result: StoredText; fingerprint: string };
 	delivery?: {
 		unmet_requirements: string[]; missing_capabilities: string[]; unverified_assumptions: string[];
-		broken_scenarios: string[]; unknown_values: string[]; limitations: StoredText[];
+		broken_scenarios: string[]; unknown_values: string[]; single_origin_requirements: string[]; limitations: StoredText[];
 	};
 }
 
@@ -109,7 +117,28 @@ function requirementRefs(name: string, v: unknown, ctx: ContractContext, require
 // ---------------------------------------------------------------- stage contracts
 
 export function queryContract(data: Record<string, unknown>, ctx: ContractContext): Ledger["query"] {
-	return { constraints: optionalNotes("data.constraints", data.constraints, ctx, 30), ambiguities: optionalNotes("data.ambiguities", data.ambiguities, ctx, 30) };
+        const constraints = optionalNotes("data.constraints", data.constraints, ctx, 30);
+        // Ambiguities carry stable IDs so a resolution names one exactly. A bare string is still
+        // accepted and receives the stable positional ID amb-N.
+        const ambiguities = uniqueIds("data.ambiguities", list("data.ambiguities", data.ambiguities, 30, false).map((item, i) => {
+                if (typeof item === "string") {
+                        return { id: `amb-${i + 1}`, text: storedNote(`data.ambiguities[${i}]`, item, ctx.policy, MAX_NOTE, "state the ambiguity") };
+                }
+                const o = object(`data.ambiguities[${i}]`, item);
+                return { id: ident(`data.ambiguities[${i}].id`, o.id), text: storedNote(`data.ambiguities[${i}].text`, o.text, ctx.policy, MAX_NOTE, "state the ambiguity") };
+        }));
+        const known = new Set(ambiguities.map((a) => a.id));
+        const resolutions = uniqueIds("data.ambiguity_resolutions", list("data.ambiguity_resolutions", data.ambiguity_resolutions, 30, false).map((item, i) => {
+                const o = object(`data.ambiguity_resolutions[${i}]`, item);
+                const id = ident(`data.ambiguity_resolutions[${i}].id`, o.id);
+                if (!known.has(id)) throw invalid(`data.ambiguity_resolutions[${i}]: ${id} is not an ambiguity recorded in this stage`);
+                return {
+                        id,
+                        resolution: oneOf(`data.ambiguity_resolutions[${i}].resolution`, o.resolution, AMBIGUITY_RESOLUTIONS),
+                        note: storedNote(`data.ambiguity_resolutions[${i}].note`, o.note, ctx.policy, MAX_NOTE, "say how it was resolved or why the risk is accepted"),
+                };
+        }));
+        return { constraints, ambiguities, resolutions };
 }
 
 /** A declared level: the full name or its short code (L01-L06); null when not declared. */
@@ -154,6 +183,9 @@ export function classifyContract(data: Record<string, unknown>, ctx: ContractCon
 			importance: o.importance === undefined || o.importance === null ? "must" as const : oneOf(`data.requirements[${i}].importance`, o.importance, ["must", "should"] as const),
 			items,
 			max_age_days: maxAge,
+			corroboration: o.corroboration === undefined || o.corroboration === null
+				? "independent_origins" as const
+				: oneOf(`data.requirements[${i}].corroboration`, o.corroboration, CORROBORATION_MODES),
 		};
 	}));
 	if (levelRank(level) >= levelRank("L02_STANDARD") && requirements.length === 0) {
@@ -407,6 +439,7 @@ export function deliveryContract(data: Record<string, unknown>, ctx: ContractCon
 		unverified_assumptions: ids("data.unverified_assumptions"),
 		broken_scenarios: ids("data.broken_scenarios"),
 		unknown_values: ids("data.unknown_values"),
+		single_origin_requirements: ids("data.single_origin_requirements"),
 		limitations: optionalNotes("data.limitations", data.limitations, ctx, 50),
 	};
 }

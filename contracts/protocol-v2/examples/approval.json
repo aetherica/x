@@ -1,0 +1,11 @@
+{
+  "document": "approval",
+  "value": {
+    "approves": "op-2",
+    "operation_digest": "op:op-2|code_execution|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|A4|req-2",
+    "approval_id": "apv_0123456789abcdef0123456789abcdef",
+    "approved_at": "2026-12-01T00:00:00.000Z",
+    "expires_at": "2026-12-02T00:00:00.000Z",
+    "authenticity": "host_declared"
+  }
+}
