@@ -71,6 +71,7 @@ class AuthoritativeEngineTests(unittest.TestCase):
             store = SQLiteRunStore(":memory:")
             try:
                 remote = RemoteEngine(fake, local=HostEngine(store))
+                await remote.contract_negotiate("google:owner")
                 await remote.start_run("google:owner", "task")
                 self.assertEqual([call[1] for call in fake.calls], ["contract_negotiate", "start_run"])
             finally:
