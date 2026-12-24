@@ -17,7 +17,7 @@ from rigorx.contracts_generated import (
     CONTRACT_PROTOCOL_VERSION,
     CONTRACT_VERSION,
 )
-from rigorx.engine_rpc import RUN_OPERATIONS, dispatch
+from rigorx.engine_rpc import RUN_OPERATIONS, RemoteEngine, dispatch
 from rigorx.host_engine import HostEngine
 from rigorx.run_store import SQLiteRunStore
 
@@ -65,6 +65,19 @@ class AuthoritativeEngineTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_remote_engine_uses_the_same_negotiating_authority_adapter(self) -> None:
+        async def run() -> None:
+            fake = FakeAuthority()
+            store = SQLiteRunStore(":memory:")
+            try:
+                remote = RemoteEngine(fake, local=HostEngine(store))
+                await remote.start_run("google:owner", "task")
+                self.assertEqual([call[1] for call in fake.calls], ["contract_negotiate", "start_run"])
+            finally:
+                store.close()
+
+        asyncio.run(run())
+
     def test_a_different_contract_or_protocol_fails_closed(self) -> None:
         async def run() -> None:
             with self.assertRaises(ContractIncompatible):
@@ -97,10 +110,19 @@ class LocalCompatibilityTests(unittest.TestCase):
         store = SQLiteRunStore(":memory:")
         self.addCleanup(store.close)
         engine = HostEngine(store)
-        for operation, payload in (("deliver_run", {"run_id": "rx_1"}), ("readiness", {"run_id": "rx_1"}),
-                                   ("recover_run", {"run_id": "rx_1"}), ("contract_negotiate", {})):
+        cases = (
+            ("start_run", {"task": "a sufficiently detailed task"}),
+            ("submit_stage", {"run_id": "rx_1", "stage": "QUERY", "outcome": "completed", "summary": "A sufficiently detailed summary with six words"}),
+            ("verify", {"run_id": "rx_1", "criteria": []}),
+            ("deliver_run", {"run_id": "rx_1"}),
+            ("readiness", {"run_id": "rx_1"}),
+            ("recover_run", {"run_id": "rx_1"}),
+            ("contract_negotiate", {}),
+        )
+        for operation, payload in cases:
             response = json.loads(dispatch(engine, "google:owner", operation, json.dumps(payload)))
             self.assertFalse(response["ok"], operation)
+            self.assertEqual(response["code"], "UNSUPPORTED_BY_LOCAL_AUTHORITY", operation)
             self.assertIn("TypeScript engine", response["message"], operation)
             self.assertEqual(response["contract_version"], CONTRACT_VERSION)
             self.assertEqual(response["protocol_version"], CONTRACT_PROTOCOL_VERSION)
