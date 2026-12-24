@@ -8,7 +8,9 @@ import sqlite3
 import unittest
 
 from rigorx.do_store import DurableObjectRunStore
-from rigorx.engine_rpc import RUN_OPERATIONS, RemoteEngine, RemoteEngineError, dispatch
+from rigorx.authority import AuthorityRejected
+from rigorx.contracts_generated import CONTRACT_PROTOCOL_VERSION, CONTRACT_VERSION
+from rigorx.engine_rpc import RUN_OPERATIONS, RemoteEngine, dispatch
 from rigorx.host_engine import RELAXED_TEXT_POLICY, HostEngine
 from rigorx.run_store import EventIntegrityError, RevisionConflict, RunNotFound
 
@@ -23,6 +25,27 @@ _OPEN: list[sqlite3.Connection] = []
 def tearDownModule():
     while _OPEN:
         _OPEN.pop().close()
+
+async def authority_transport(calls, owner_id, operation, payload_json):
+    payload = json.loads(payload_json)
+    calls.append((owner_id, operation))
+    if operation == "contract_negotiate":
+        result = {"accepted": True, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION}
+    elif operation == "start_run":
+        result = {"run_id": "rx_authoritative", "current_stage": "QUERY"}
+    elif operation == "submit_stage" and payload.get("stage") == "INTENT":
+        return json.dumps({"ok": False, "code": "STAGE_CONFLICT", "message": "stage order conflict",
+                           "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION})
+    elif operation == "get_run":
+        return json.dumps({"ok": False, "code": "RUN_NOT_FOUND", "message": "run not found",
+                           "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION})
+    elif operation == "submit_stage":
+        result = {"current_stage": "INTENT", "operation": operation}
+    else:
+        result = {"operation": operation, "payload": payload}
+    return json.dumps({"ok": True, "result": result, "contract_version": CONTRACT_VERSION,
+                       "protocol_version": CONTRACT_PROTOCOL_VERSION})
+
 
 
 class FakeCursor:
@@ -95,26 +118,26 @@ class EngineRpcTests(unittest.TestCase):
         self.calls = []
 
         async def transport(owner_id, operation, payload_json):
-            self.calls.append((owner_id, operation))
-            return dispatch(self.host, owner_id, operation, payload_json)
+            return await authority_transport(self.calls, owner_id, operation, payload_json)
 
         self.remote = RemoteEngine(transport, local=HostEngine(DurableObjectRunStore(FakeDurableObjectSql()), text_policy=RELAXED_TEXT_POLICY))
 
     def run_async(self, coro):
         return asyncio.run(coro)
 
-    def test_remote_round_trip_matches_engine(self):
+    def test_remote_round_trip_negotiates_then_delegates_to_authority(self):
         started = self.run_async(self.remote.start_run(ALICE, "Explain gravity"))
         moved = self.run_async(self.remote.submit_stage(ALICE, started["run_id"], stage="CONTEXT", outcome="completed", summary="s"))
+        self.assertEqual(started["run_id"], "rx_authoritative")
         self.assertEqual(moved["current_stage"], "INTENT")
-        self.assertEqual(self.calls, [(ALICE, "start_run"), (ALICE, "submit_stage")])
+        self.assertEqual(self.calls, [(ALICE, "contract_negotiate"), (ALICE, "start_run"), (ALICE, "submit_stage")])
 
-    def test_engine_errors_keep_their_codes(self):
+    def test_authoritative_errors_keep_their_codes(self):
         run_id = self.run_async(self.remote.start_run(ALICE, "Explain gravity"))["run_id"]
-        with self.assertRaises(RemoteEngineError) as conflict:
+        with self.assertRaises(AuthorityRejected) as conflict:
             self.run_async(self.remote.submit_stage(ALICE, run_id, stage="INTENT", outcome="completed", summary="x"))
         self.assertEqual(conflict.exception.code, "STAGE_CONFLICT")
-        with self.assertRaises(RemoteEngineError) as missing:
+        with self.assertRaises(AuthorityRejected) as missing:
             self.run_async(self.remote.get_run(BOB, run_id))
         self.assertEqual(missing.exception.code, "RUN_NOT_FOUND")
 
@@ -137,9 +160,10 @@ class RemoteEngineOverMcpTests(unittest.IsolatedAsyncioTestCase):
         from rigorx.mcp_server import build_server
 
         host = HostEngine(DurableObjectRunStore(FakeDurableObjectSql()), text_policy=RELAXED_TEXT_POLICY)
+        calls = []
 
         async def transport(owner_id, operation, payload_json):
-            return dispatch(host, owner_id, operation, payload_json)
+            return await authority_transport(calls, owner_id, operation, payload_json)
 
         remote = RemoteEngine(transport, local=host)
         async with Client(build_server(remote, owner_resolver=lambda: ALICE)) as client:
