@@ -1,0 +1,13 @@
+{
+  "document": "recovery",
+  "value": {
+    "run_id": "rx_abcdefghijklmnopqrstuvwx",
+    "status": "RECOVERED",
+    "repairs": [
+      "STAGE_IN_PROGRESS restored for QUERY"
+    ],
+    "events": 14,
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "event_log_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

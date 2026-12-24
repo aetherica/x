@@ -22,13 +22,13 @@ import { isSuspended } from "./index-helpers.ts";
 import { createWorkerPg, requireHyperdrive, type HyperdriveBinding, type WorkerPg } from "./pg-worker.ts";
 import { migrateLegacyOAuthKv, OAUTH_KV_MIGRATION_MARKER, type LegacyKv } from "./oauth-kv-migration.ts";
 import { callBrowserGateway } from "../../../browser/hosted/gateway-client.ts";
-import {
-	XR_INTERNAL_DISPATCH_PATH,
-	isXrInternalDispatchSecretConfigured,
-	signXrInternalDispatch,
-} from "./xr-internal-auth.ts";
+import { isXrInternalDispatchSecretConfigured } from "./xr-internal-auth.ts";
+import { XrInternalClient, type XrCapabilities } from "./xr-internal-client.ts";
 import type { JsonObject } from "./text.ts";
 export { isSuspended };
+
+/** One handshake per service binding per isolate; a failed handshake is retried on the next call. */
+const xrClients = new WeakMap<object, { client: XrInternalClient; capabilities: Promise<XrCapabilities> }>();
 
 export interface Env extends AppEnv, LimitVars {
 	OWNER_RUNS: DurableObjectNamespace<OwnerRuns>;
@@ -105,32 +105,20 @@ const app = createApp<Env>({
 		if (!env.XR_INTERNAL || !isXrInternalDispatchSecretConfigured(env.XR_INTERNAL_DISPATCH_SECRET)) {
 			throw new EngineError("Private XR runtime is not configured", "VECTOR_MEMORY_UNAVAILABLE");
 		}
-		const body = JSON.stringify({ ownerId, operation, args });
-		const authHeaders = await signXrInternalDispatch(env.XR_INTERNAL_DISPATCH_SECRET, body);
-		let response: Response;
+		const service = env.XR_INTERNAL;
+		const existing = xrClients.get(service);
+		const client = existing?.client ?? new XrInternalClient(service, env.XR_INTERNAL_DISPATCH_SECRET);
+		const capabilities = existing?.capabilities ?? client.capabilities();
+		xrClients.set(service, { client, capabilities });
 		try {
-			response = await env.XR_INTERNAL.fetch(`https://xr-internal${XR_INTERNAL_DISPATCH_PATH}`, {
-				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					...authHeaders,
-				},
-				body,
-			});
-		} catch {
+			const caps = await capabilities;
+			if (!caps.vector_memory) throw new EngineError("Private XR runtime does not offer vector memory", "VECTOR_MEMORY_UNAVAILABLE");
+			return await client.dispatch(ownerId, operation, args);
+		} catch (e) {
+			xrClients.delete(service);
+			if (e instanceof EngineError) throw e;
 			throw new EngineError("Private XR runtime is unavailable", "VECTOR_MEMORY_UNAVAILABLE");
 		}
-		let payload: unknown;
-		try { payload = await response.json(); } catch {
-			throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
-		}
-		if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
-		const result = payload as { ok?: unknown; result?: unknown; error?: unknown };
-		if (!response.ok || result.ok !== true || !result.result || typeof result.result !== "object" || Array.isArray(result.result)) {
-			const code = typeof result.error === "string" ? result.error : "VECTOR_MEMORY_UNAVAILABLE";
-			throw new EngineError("Private XR runtime request failed", code);
-		}
-		return result.result as JsonObject;
 	},
 });
 

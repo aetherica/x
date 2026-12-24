@@ -55,7 +55,7 @@ test("tools/list and tools/call in the stateless era", async () => {
 	assert.equal(list.status, 200);
 	const listToolNames = (list.body.result.tools as any[]).map((tool) => tool.name);
 	assert.equal(listToolNames.some((name) => name.startsWith("rigorx_vector_memory_")), false);
-	assert.equal(list.body.result.tools.length, 20);
+	assert.equal(list.body.result.tools.length, 24);
 	assert.equal(list.body.result.resultType, "complete");
 	assert.equal(list.body.result.ttlMs, 60_000);
 	const routed = await send(request("tools/call", { name: "rigorx_route", arguments: { task: "Debug this code" } }, { "Mcp-Name": "rigorx_route" }));
@@ -82,7 +82,7 @@ test("stateless vector-memory tools are advertised and dispatched only when the 
 	assert.equal(listed.status, 200);
 	const vectorTools = (listed.body.result.tools as any[]).filter((tool) => tool.name.startsWith("rigorx_vector_memory_"));
 	assert.deepEqual(vectorTools.map((tool) => tool.name), ["rigorx_vector_memory_write", "rigorx_vector_memory_search", "rigorx_vector_memory_delete"]);
-	assert.equal(listed.body.result.tools.length, 23);
+	assert.equal(listed.body.result.tools.length, 27);
 	const vectorWrite = vectorTools.find((tool) => tool.name === "rigorx_vector_memory_write");
 	assert.deepEqual(vectorWrite.inputSchema.properties.idempotency_key.anyOf[0], {
 		type: "string", minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$",
@@ -125,7 +125,7 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	const browserTools = tools.filter((tool) => tool.name.startsWith("aetherica_browser_"));
 	assert.equal(browserTools.length, 10);
 	assert.equal(tools.some((tool) => tool.name.startsWith("rigorx_vector_memory_")), false);
-	assert.equal(tools.length, 30);
+	assert.equal(tools.length, 34);
 	assert.equal(browserTools.some((tool) => tool.securitySchemes !== undefined), false);
 	assert.equal(browserTools.find((tool) => tool.name === "aetherica_browser_create_session")._meta["openai/widgetAccessible"], true);
 
@@ -140,7 +140,7 @@ test("stateless tools/list exposes Browser schemas only when the authenticated g
 	assert.deepEqual(calls, [{ owner: "google:owner", tool: "aetherica_browser_read", args: { session_id: sessionId } }]);
 
 	const disabled = await send(request("tools/list"));
-	assert.equal(disabled.body.result.tools.length, 20);
+	assert.equal(disabled.body.result.tools.length, 24);
 });
 
 test("ladder rung 1: the per-request envelope is required (-32602, HTTP 400)", async () => {
@@ -200,6 +200,6 @@ test("removed methods are 404 -32601; notifications get 202; the handshake era i
 	assert.equal(legacy.body.result.protocolVersion, "2025-11-25");
 	const legacyCall = await send(new Request("https://x/mcp", { method: "POST", headers: { "MCP-Protocol-Version": "2025-11-25" },
 		body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) }));
-	assert.equal(legacyCall.body.result.tools.length, 20);
+	assert.equal(legacyCall.body.result.tools.length, 24);
 	assert.equal(legacyCall.body.result.resultType, undefined);
 });

@@ -78,6 +78,12 @@ class LimitExceeded(EngineError):
     code = "LIMIT_EXCEEDED"
 
 
+class UnsupportedByLocalAuthority(EngineError):
+    """A protocol-v2 decision the local compatibility shell must not fake."""
+
+    code = "UNSUPPORTED_BY_LOCAL_AUTHORITY"
+
+
 def _digest(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
 
@@ -146,7 +152,16 @@ def _text(name: str, value: Any, *, max_chars: int, required: bool = True) -> st
 
 
 class HostEngine:
-    """Owner-scoped control-plane operations behind the plugin tools."""
+    """Local compatibility shell for the documented standalone MCP/CLI surface.
+
+    It is not the authority. The TypeScript engine owns protocol-v2 lifecycle,
+    requirements, evidence, readiness, delivery and approvals; ``authority.AuthoritativeEngine``
+    delegates to it. Protocol-v2 operations this shell cannot decide fail with
+    ``UNSUPPORTED_BY_LOCAL_AUTHORITY`` rather than a parallel implementation.
+    """
+
+    AUTHORITY = "local-compatibility"
+    IS_AUTHORITATIVE = False
 
     def __init__(
         self,
@@ -209,6 +224,8 @@ class HostEngine:
         run.begin_stage()
         meta = {
             "engine_protocol_version": ENGINE_PROTOCOL_VERSION,
+            "authority": "local-compatibility",
+            "authoritative": False,
             "task_sha256": _digest(task),
             "task_chars": len(task),
             "intent": profile.intent.value,
@@ -360,6 +377,26 @@ class HostEngine:
         except RunNotFound:
             raise RunUnavailable("Run not found") from None
         return {"run_id": run_id, "deleted": True}
+
+    # Protocol-v2 decisions belong to the TypeScript engine. These stubs exist so a caller gets an
+    # explicit, stable refusal rather than an AttributeError or a parallel legacy implementation.
+    @staticmethod
+    def _authority_required(operation: str) -> None:
+        raise UnsupportedByLocalAuthority(
+            f"{operation!r} is decided by the TypeScript engine and is unsupported by this local compatibility host"
+        )
+
+    def deliver_run(self, owner_id: str, run_id: str, **_kwargs: Any) -> dict[str, Any]:
+        return self._authority_required("deliver_run")
+
+    def readiness(self, owner_id: str, run_id: str, **_kwargs: Any) -> dict[str, Any]:
+        return self._authority_required("readiness")
+
+    def recover_run(self, owner_id: str, run_id: str) -> dict[str, Any]:
+        return self._authority_required("recover_run")
+
+    def contract_negotiate(self, owner_id: str, **_kwargs: Any) -> dict[str, Any]:
+        return self._authority_required("contract_negotiate")
 
     # ------------------------------------------------------------------ verification gate
 

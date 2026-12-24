@@ -31,7 +31,7 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 	const tools = (r!.result as any).tools as any[];
 	assert.deepEqual(tools.map((t) => t.name), [
 		"rigorx_route", "rigorx_resolve_commands", "rigorx_start_run", "rigorx_get_run", "rigorx_submit_stage",
-		"rigorx_record_evidence", "rigorx_report_action", "rigorx_verify", "rigorx_reenter", "rigorx_cancel_run",
+		"rigorx_record_evidence", "rigorx_report_action", "rigorx_verify", "rigorx_deliver", "rigorx_readiness", "rigorx_recover_run", "rigorx_contract", "rigorx_reenter", "rigorx_cancel_run",
 		"rigorx_list_runs", "rigorx_compute", "rigorx_check_source", "rigorx_verify_claim", "rigorx_assess_sources",
 		"rigorx_memory_topic", "rigorx_memory_write", "rigorx_memory_recall", "rigorx_request_approval", "rigorx_profile",
 	]);
@@ -41,7 +41,7 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 	}
 	assert.deepEqual(tools.map((t) => t.name), TOOLS.filter((t) => !t.operation?.startsWith("vector_memory_")).map((t) => t.name));
 	assert.equal(tools.some((t) => t.name.startsWith("rigorx_vector_memory_")), false);
-	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_vector_memory_search", "rigorx_profile"]);
+	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_vector_memory_search", "rigorx_profile", "rigorx_readiness", "rigorx_contract"]);
 	const destructive = new Set(["rigorx_cancel_run"]);
 	for (const t of tools) {
 		assert.ok(t.title && t.description, t.name);

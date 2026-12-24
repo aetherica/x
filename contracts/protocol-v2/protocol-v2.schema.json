@@ -1,0 +1,292 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aetherica.dev/contracts/protocol-v2/2.1.0/protocol-v2.schema.json",
+  "title": "RIGOR-X protocol v2 shared contract documents",
+  "description": "Versioned schemas for the request/response envelopes, evidence provenance, operation graph, approvals, readiness, recovery, delivery status and verification receipts. Structural only: no schema here asserts the truth of a claim.",
+  "type": "object",
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[0-9A-Za-z.-]+)?$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^rx_[A-Za-z0-9_-]{16,64}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "stage": {
+      "enum": ["QUERY", "CLASSIFY", "SELECT_METHODS", "ASSESS_COMPLEXITY", "IDENTIFY_CAPABILITIES", "PLAN", "EXECUTE", "EVALUATE_EVIDENCE", "VALIDATE", "STRESS_TEST", "OPTIMIZE", "DELIVER"]
+    },
+    "run_status": {
+      "enum": ["IN_PROGRESS", "PARTIAL", "BLOCKED", "VALIDATION_FAILED", "COMPLETED", "DELIVERED_WITH_LIMITATIONS", "DELIVERED_UNVERIFIED", "CANCELLED"]
+    },
+    "delivery_status": {
+      "enum": ["COMPLETED", "DELIVERED_WITH_LIMITATIONS", "DELIVERED_UNVERIFIED", "CANCELLED"]
+    },
+    "claim_status": {
+      "enum": ["ESTABLISHED", "VERIFIED", "SUPPORTED", "PROBABLE", "PLAUSIBLE", "HYPOTHESIS", "UNVERIFIED", "UNKNOWN", "CONTRADICTED", "FAILED", "BLOCKED"]
+    },
+    "verification_level": {
+      "enum": ["structural", "sources_resolved", "computations_checked"]
+    },
+    "semantic_assurance": {
+      "enum": ["NOT_INDEPENDENTLY_REVIEWED", "HOST_CLAIMED_INDEPENDENT_REVIEW", "INDEPENDENTLY_REVIEWED", "NOT_APPLICABLE"]
+    },
+    "request_envelope": {
+      "type": "object",
+      "required": ["contract_version", "operation", "payload"],
+      "properties": {
+        "contract_version": { "$ref": "#/$defs/semver" },
+        "operation": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "owner_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "payload": { "type": "object" },
+        "idempotency_key": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "response_envelope": {
+      "type": "object",
+      "required": ["ok", "contract_version", "protocol_version"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "contract_version": { "$ref": "#/$defs/semver" },
+        "protocol_version": { "$ref": "#/$defs/semver" },
+        "result": { "type": "object" },
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+          "then": { "required": ["result"] },
+          "else": { "required": ["code", "message"] } }
+      ],
+      "additionalProperties": false
+    },
+    "evidence_provenance": {
+      "type": "object",
+      "properties": {
+        "source_layer": { "enum": ["DL01", "DL02", "DL03", "DL04", "DL05", "DL06", "DL07", "DL08", "DL09", "DL10", "DL11", "DL12"] },
+        "source_domain_legacy": { "type": "string" },
+        "origin_ref": { "type": "string", "maxLength": 2048 },
+        "derived_from": { "type": "array", "items": { "type": "string", "pattern": "^ev-[1-9][0-9]{0,6}$" }, "maxItems": 10 },
+        "publisher": { "type": "string", "maxLength": 200 },
+        "access": { "enum": ["public", "authenticated", "restricted", "field"] },
+        "primary": { "type": "boolean" },
+        "as_of": { "type": "string" },
+        "claim_chars": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "evidence_record": {
+      "type": "object",
+      "required": ["id", "type", "stage", "source_ref", "verification"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^ev-[1-9][0-9]{0,6}$" },
+        "type": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+        "stage": { "$ref": "#/$defs/stage" },
+        "source_ref": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "claim_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "as_of": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "verification": { "enum": ["HOST_REPORTED", "ENGINE_VERIFIED"] },
+        "details": { "$ref": "#/$defs/evidence_provenance" }
+      },
+      "additionalProperties": false
+    },
+    "operation": {
+      "type": "object",
+      "required": ["id", "capability", "depends_on", "completion_condition"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "capability": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "depends_on": { "type": "array", "items": { "$ref": "#/$defs/id" }, "maxItems": 100 },
+        "parallel_group": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "completion_condition": {
+          "type": "object",
+          "required": ["sha256", "chars"],
+          "properties": { "sha256": { "$ref": "#/$defs/sha256" }, "chars": { "type": "integer", "minimum": 1 } },
+          "additionalProperties": false
+        },
+        "requirement_ids": { "type": "array", "items": { "$ref": "#/$defs/id" }, "maxItems": 50 },
+        "tier": { "anyOf": [{ "enum": ["A0", "A1", "A2", "A3", "A4", "A5"] }, { "type": "null" }] }
+      },
+      "additionalProperties": false
+    },
+    "operation_graph": {
+      "type": "object",
+      "required": ["operations"],
+      "properties": {
+        "operations": { "type": "array", "items": { "$ref": "#/$defs/operation" }, "maxItems": 100 }
+      },
+      "additionalProperties": false
+    },
+    "operation_report": {
+      "type": "object",
+      "required": ["id", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "status": { "enum": ["done", "failed", "not_done"] },
+        "evidence_ids": { "type": "array", "items": { "type": "string", "pattern": "^ev-[1-9][0-9]{0,6}$" } }
+      },
+      "additionalProperties": false
+    },
+    "approval_receipt": {
+      "type": "object",
+      "required": ["approves", "operation_digest", "approval_id", "approved_at", "expires_at", "authenticity"],
+      "properties": {
+        "approves": { "$ref": "#/$defs/id" },
+        "operation_digest": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "approval_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "approved_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "authenticity": { "enum": ["host_declared", "user_verified"] },
+        "verified_by": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "requirement_readiness": {
+      "type": "object",
+      "required": ["id", "importance", "status", "corroboration"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "importance": { "enum": ["must", "should"] },
+        "status": { "enum": ["READY", "AWAITING_VALIDATION", "NEEDS_PRIOR_STAGES", "NEEDS_EVIDENCE", "NEEDS_CLAIM_SUPPORT", "NEEDS_OPERATION_COMPLETION", "NEEDS_CORROBORATION", "UNMET", "VALIDATION_FAILED", "CLOSED", "UNASSESSED"] },
+        "corroboration": { "enum": ["single_origin", "independent_origins"] },
+        "evidence_ids": { "type": "array", "items": { "type": "string", "pattern": "^ev-[1-9][0-9]{0,6}$" } },
+        "independent_origins": { "type": "integer", "minimum": 0 },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "semantic_assurance": { "$ref": "#/$defs/semantic_assurance" }
+      },
+      "additionalProperties": false
+    },
+    "readiness_report": {
+      "type": "object",
+      "required": ["run_id", "status", "dry_run", "requirements", "blockers"],
+      "properties": {
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "status": { "enum": ["READY_TO_VALIDATE", "NOT_READY", "VALIDATION_FAILED", "CLOSED"] },
+        "dry_run": { "type": "boolean" },
+        "requirements": { "type": "array", "items": { "$ref": "#/$defs/requirement_readiness" } },
+        "blockers": { "type": "array", "items": { "type": "string" } },
+        "evidence_linked": { "type": "boolean" },
+        "semantic_assurance": { "$ref": "#/$defs/semantic_assurance" },
+        "would_pass": { "type": ["boolean", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "recovery_report": {
+      "type": "object",
+      "required": ["run_id", "status", "repairs"],
+      "properties": {
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "status": { "enum": ["CONSISTENT", "RECOVERED", "IRREPARABLE"] },
+        "repairs": { "type": "array", "items": { "type": "string" } },
+        "events": { "type": "integer", "minimum": 0 },
+        "snapshot_sha256": { "$ref": "#/$defs/sha256" },
+        "event_log_sha256": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "delivery": {
+      "type": "object",
+      "required": ["status", "disclosure_text", "disclosures"],
+      "properties": {
+        "status": { "$ref": "#/$defs/delivery_status" },
+        "disclosure_text": { "type": "string", "minLength": 1 },
+        "disclosures": {
+          "type": "object",
+          "required": ["unmet_requirements", "missing_capabilities", "unverified_assumptions", "broken_scenarios", "unknown_values", "single_origin_requirements"],
+          "properties": {
+            "unmet_requirements": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+            "missing_capabilities": { "type": "array", "items": { "type": "string" } },
+            "unverified_assumptions": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+            "broken_scenarios": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+            "unknown_values": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+            "single_origin_requirements": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+          },
+          "additionalProperties": false
+        },
+        "engine_limitations": { "type": "array", "items": { "type": "string" } },
+        "validation": { "enum": ["passed", "failed", "absent"] }
+      },
+      "additionalProperties": false
+    },
+    "verification_receipt": {
+      "type": "object",
+      "required": ["receipt_version", "contract_version", "gate_version", "run_id", "issued_at", "passed", "answers_sha256", "evidence_sha256", "epistemic_boundary_sha256", "semantic_assurance", "receipt_sha256"],
+      "properties": {
+        "receipt_version": { "type": "string", "const": "1" },
+        "contract_version": { "$ref": "#/$defs/semver" },
+        "gate_version": { "$ref": "#/$defs/semver" },
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "issued_at": { "$ref": "#/$defs/timestamp" },
+        "passed": { "type": "boolean" },
+        "answers_sha256": { "$ref": "#/$defs/sha256" },
+        "evidence_sha256": { "$ref": "#/$defs/sha256" },
+        "epistemic_boundary_sha256": { "$ref": "#/$defs/sha256" },
+        "semantic_assurance": { "$ref": "#/$defs/semantic_assurance" },
+        "receipt_sha256": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "run_view": {
+      "type": "object",
+      "required": ["run_id", "engine_protocol_version", "status", "stage_status", "level"],
+      "properties": {
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "engine_protocol_version": { "$ref": "#/$defs/semver" },
+        "contract_version": { "$ref": "#/$defs/semver" },
+        "status": { "$ref": "#/$defs/run_status" },
+        "current_stage": { "anyOf": [{ "$ref": "#/$defs/stage" }, { "type": "null" }] },
+        "stage_status": {
+          "type": "object",
+          "required": ["QUERY", "CLASSIFY", "SELECT_METHODS", "ASSESS_COMPLEXITY", "IDENTIFY_CAPABILITIES", "PLAN", "EXECUTE", "EVALUATE_EVIDENCE", "VALIDATE", "STRESS_TEST", "OPTIMIZE", "DELIVER"],
+          "additionalProperties": { "enum": ["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "AUTO_SKIPPED", "PARTIAL", "BLOCKED", "FAILED"] }
+        },
+        "level": { "enum": ["L01_BASIC", "L02_STANDARD", "L03_DEEP", "L04_COMPLEX", "L05_CRITICAL", "L06_HYPER_RIGOROUS"] },
+        "readiness": { "$ref": "#/$defs/readiness_report" },
+        "delivery": { "$ref": "#/$defs/delivery" },
+        "last_verification": {
+          "type": "object",
+          "properties": {
+            "gate_version": { "$ref": "#/$defs/semver" },
+            "passed": { "type": "boolean" },
+            "receipt": { "$ref": "#/$defs/verification_receipt" },
+            "semantic_assurance": { "$ref": "#/$defs/semantic_assurance" },
+            "levels": { "type": "object", "additionalProperties": { "$ref": "#/$defs/verification_level" } }
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "oneOf": [
+    { "properties": { "document": { "const": "request" }, "value": { "$ref": "#/$defs/request_envelope" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "response" }, "value": { "$ref": "#/$defs/response_envelope" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "evidence" }, "value": { "$ref": "#/$defs/evidence_record" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "operation_graph" }, "value": { "$ref": "#/$defs/operation_graph" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "approval" }, "value": { "$ref": "#/$defs/approval_receipt" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "readiness" }, "value": { "$ref": "#/$defs/readiness_report" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "recovery" }, "value": { "$ref": "#/$defs/recovery_report" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "delivery" }, "value": { "$ref": "#/$defs/delivery" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "verification_receipt" }, "value": { "$ref": "#/$defs/verification_receipt" } }, "required": ["document", "value"] },
+    { "properties": { "document": { "const": "run_view" }, "value": { "$ref": "#/$defs/run_view" } }, "required": ["document", "value"] }
+  ]
+}

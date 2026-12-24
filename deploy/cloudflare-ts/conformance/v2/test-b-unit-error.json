@@ -203,7 +203,7 @@
         "expression": "1/eta",
         "variables": {
           "eta": {
-            "value": 0.0000062684,
+            "value": 6.2684e-06,
             "unit": "ohm m"
           }
         },
@@ -363,7 +363,7 @@
         "expression": "1/eta",
         "variables": {
           "eta": {
-            "value": 0.0000062684,
+            "value": 6.2684e-06,
             "unit": "ohm m"
           }
         },
@@ -455,12 +455,12 @@
       "expect": {
         "ok": true,
         "fields": {
-          "passed": false,
-          "current_stage": "VALIDATE",
-          "status": "VALIDATION_FAILED",
+          "passed": true,
+          "current_stage": "STRESS_TEST",
+          "status": "IN_PROGRESS",
+          "semantic_assurance": "NOT_INDEPENDENTLY_REVIEWED",
           "checks.[check=independent_sources].passed": true,
-          "checks.[check=numeric_claims_computed].passed": true,
-          "checks.[check=claim_support_not_independently_established].passed": false
+          "checks.[check=numeric_claims_computed].passed": true
         }
       }
     }

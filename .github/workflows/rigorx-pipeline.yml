@@ -2,10 +2,11 @@ name: RIGOR-X Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, recovery/x-architecture-20261224]
     paths:
       - "src/rigorx/**"
       - "tests/**"
+      - "contracts/**"
       - "pyproject.toml"
       - "schemas/**"
       - ".github/workflows/**"
@@ -27,6 +28,7 @@ on:
     paths:
       - "src/rigorx/**"
       - "tests/**"
+      - "contracts/**"
       - "pyproject.toml"
       - "schemas/**"
       - ".github/workflows/**"
@@ -68,6 +70,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install package and build tools
         run: python -m pip install '.[test]' 'ruff==0.16.9' build
+      - name: Validate the shared contract, schemas, examples and generated bindings
+        run: python contracts/scripts/validate_contracts.py
       - name: Ruff static analysis
         run: ruff check src tests examples deploy
       - name: Run test suite (core, without optional MCP SDK)
