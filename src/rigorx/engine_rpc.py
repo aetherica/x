@@ -15,9 +15,9 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .authority import AUTHORITATIVE_OPERATIONS
+from .authority import AUTHORITATIVE_OPERATIONS, AuthoritativeEngine
 from .contracts_generated import CONTRACT_PROTOCOL_VERSION, CONTRACT_VERSION
-from .host_engine import EngineError, HostEngine
+from .host_engine import EngineError, HostEngine, UnsupportedByLocalAuthority
 
 RUN_OPERATIONS = AUTHORITATIVE_OPERATIONS
 
@@ -41,13 +41,11 @@ def dispatch(engine: HostEngine, owner_id: str, operation: str, payload_json: st
         payload = json.loads(payload_json)
         if not isinstance(payload, dict):
             raise EngineError("Payload must be a JSON object")
-        method = getattr(engine, operation, None)
-        if method is None:
-            # A local compatibility engine must not fake protocol-v2 work it cannot decide.
-            raise EngineError(
-                f"{operation!r} is decided by the TypeScript engine and is unsupported by this local compatibility host"
-            )
-        result = method(owner_id, **payload)
+        # Never dispatch protocol-v2 decisions through the legacy Python shell.
+        # The only executable authority is the TypeScript Worker engine.
+        raise UnsupportedByLocalAuthority(
+            f"{operation!r} is decided by the TypeScript engine; use AuthoritativeEngine transport"
+        )
         return json.dumps(
             {"ok": True, "result": result, "contract_version": CONTRACT_VERSION, "protocol_version": CONTRACT_PROTOCOL_VERSION},
             ensure_ascii=False,
@@ -69,7 +67,7 @@ class RemoteEngine:
     """Async stand-in for ``HostEngine`` whose run operations go through a transport."""
 
     def __init__(self, transport: Transport, *, local: HostEngine) -> None:
-        self._transport = transport
+        self._authority = AuthoritativeEngine(transport)
         self._local = local
 
     def route(self, task: str) -> dict[str, Any]:
@@ -79,10 +77,7 @@ class RemoteEngine:
         return self._local.resolve_commands(text)
 
     async def _call(self, owner_id: str, operation: str, **payload: Any) -> dict[str, Any]:
-        response = json.loads(await self._transport(owner_id, operation, json.dumps(payload, ensure_ascii=False)))
-        if not response.get("ok"):
-            raise RemoteEngineError(response.get("code", "ENGINE_ERROR"), response.get("message", "Engine error"))
-        return response["result"]
+        return await self._authority.call(owner_id, operation, **payload)
 
     async def start_run(self, owner_id: str, task: str) -> dict[str, Any]:
         return await self._call(owner_id, "start_run", task=task)
