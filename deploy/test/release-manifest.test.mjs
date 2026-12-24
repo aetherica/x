@@ -13,6 +13,7 @@ test("the release manifest is valid and names the source of truth and provider r
         assert.deepEqual(await validateManifest(manifest, { repoRoot }), []);
         assert.deepEqual(manifest.source_of_truth, { provider: "github", repository: "aetherica/x", branch: "main" });
         assert.equal(manifest.schema_version, 1);
+        assert.equal(manifest.contracts.gate, "2.2.0");
         assert.equal(manifest.canonical.oauth_issuer, "https://x.aetherica.workers.dev");
         assert.equal(manifest.canonical.core_resource, "https://x.aetherica.workers.dev/mcp");
         assert.equal(provider(manifest, "cloudflare-core").role, "production-control-plane");
