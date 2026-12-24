@@ -2,6 +2,24 @@
 
 This project is in pre-release development. Entries summarize notable changes; they are not a guarantee of stable API compatibility.
 
+## Plugin package 1.0.4 — 2026-12-24 (consolidation status)
+
+The public plugin manifests already declare `1.0.4`; this entry records the coordinated X/XR source consolidation, not a claim that every external acceptance gate is complete.
+
+### Included in the 1.0.4 product scope
+- Canonical public X MCP/OAuth front door with the private XR runtime reachable only through the X-owned service binding; no public XR ingress or duplicate provider credentials.
+- Signed `xr-internal-v1` HMAC dispatch from X to XR, with the shared dispatch-secret binding present on both deployed Workers (secret values are never stored in source or release notes).
+- Per-owner topic memory, lexical retrieval, persistent multilingual vector memory, hybrid semantic/lexical retrieval, tenant isolation, provenance and explicit record deletion.
+- XR memory schema with pgvector, pinned 1024-dimensional BGE-M3 profile, lexical fallback, reciprocal-rank fusion and account-wide embedding budget.
+- Twelve-stage Protocol-v2 workflow, L01-L06 controls, Gate 2.2.0 implementation, current source-check receipts and explicit epistemic limits.
+- X verify/deploy/smoke workflow run 51373819699 and XR validation/deploy workflow run 51574358793 passed on their respective main commits.
+
+### Release gates still open
+- The canonical gate implementation is 2.2.0, but `deploy/release-manifest.json` and the MCP tool description still report 2.1.0; these contract fields and their regression test must be synchronized before the production release commit.
+- Authenticated same-session X→XR production memory acceptance remains pending: bilingual write/search/delete, tenant-negative checks, post-delete absence and real deployed BGE-M3 inference. The inspected Neon memory tables currently contain zero rows.
+- No `v1.0.4` Git ref was found in either repository; the formal tag/release record remains outstanding.
+- Plugin installation/marketplace metadata refresh is separate from repository source versioning and is not confirmed by this source audit.
+
 ## 0.4.1 — 2026-12-07
 
 ### Changed
