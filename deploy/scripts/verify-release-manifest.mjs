@@ -18,6 +18,7 @@ const ROLES = new Set([
   "ingress-proxy",
 ]);
 const REQUIRED_CONTRACTS = [
+  "contract_version",
   "engine_protocol",
   "gate",
   "core_mcp_protocol",
@@ -359,6 +360,7 @@ async function checkProvider(provider, options) {
     version = response.body;
     if (!response.ok || !version || typeof version !== "object") errors.push(`version check failed (HTTP ${response.status})`);
     else {
+      if (version.contract_version !== options.contracts.contract_version) errors.push(`contract_version ${JSON.stringify(version.contract_version)} != ${options.contracts.contract_version}`);
       if (version.engine_protocol !== options.contracts.engine_protocol) errors.push(`engine_protocol ${JSON.stringify(version.engine_protocol)} != ${options.contracts.engine_protocol}`);
       if (version.gate !== options.contracts.gate) errors.push(`gate ${JSON.stringify(version.gate)} != ${options.contracts.gate}`);
     }
@@ -425,6 +427,7 @@ async function checkProvider(provider, options) {
     },
     version: version ? {
       server: version.server ?? null,
+      contract_version: version.contract_version ?? null,
       engine_protocol: version.engine_protocol ?? null,
       gate: version.gate ?? null,
       worker_version_id: version.worker_version_id ?? null,
