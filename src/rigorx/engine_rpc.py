@@ -79,6 +79,9 @@ class RemoteEngine:
     async def _call(self, owner_id: str, operation: str, **payload: Any) -> dict[str, Any]:
         return await self._authority.call(owner_id, operation, **payload)
 
+    async def contract_negotiate(self, owner_id: str, **kwargs: Any) -> dict[str, Any]:
+        return await self._authority.negotiate(owner_id)
+
     async def start_run(self, owner_id: str, task: str) -> dict[str, Any]:
         return await self._call(owner_id, "start_run", task=task)
 
