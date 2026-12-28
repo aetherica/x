@@ -12,7 +12,7 @@
 // assistant, and internal helpers are not exposed. Tool names stay stable; titles are plain words. The server keeps no session: every POST is answered with a
 // single JSON response, which the Streamable HTTP transport allows.
 
-import { EngineError, IDEMPOTENT_OPERATIONS } from "./engine.ts";
+import { EngineError, GATE_VERSION, IDEMPOTENT_OPERATIONS } from "./engine.ts";
 import { MCP_APP_MIME, VERIFY_CARD_HTML, VERIFY_CARD_URI } from "./ui-verify.ts";
 import type { Json, JsonObject } from "./pipeline.ts";
 import { BROWSER_TOOLS } from "../../../browser/hosted/tool-definitions.ts";
@@ -56,7 +56,10 @@ export const SERVER_INSTRUCTIONS =
 	"STRESS_TEST, OPTIMIZE, DELIVER; the level L01-L06 decides which are mandatory, the others are skipped automatically). " +
 	"Call rigorx_start_run, then submit each current stage with rigorx_submit_stage, putting the stage's structured " +
 	"fields in data as the returned guidance says. Pre-register the acceptance requirements at CLASSIFY; they cannot " +
-	"be changed at VALIDATE. Record sources with rigorx_record_evidence and actions you take with other tools with " +
+	"be changed at VALIDATE. Each met requirement needs evidence not shared as the sole evidence for another met requirement; " +
+	"each enumerated CLASSIFY item needs its own evidence IDs. Before rigorx_verify, call rigorx_readiness with the proposed answers and resolve every blocker. " +
+	"At L06, check every cited external source with rigorx_check_source; requirements marked independent_origins need two checked independent origin groups; " +
+	"numeric claims need rigorx_compute receipts with expect matching the claimed value. Record claims with evidence_ids and requirement_ids, and record sources with rigorx_record_evidence and actions you take with other tools with " +
 	"rigorx_report_action, failures included. Pass VALIDATE with rigorx_verify. DELIVER must disclose what was not met " +
 	"or not verified. RIGOR-X checks structure and completeness, not truth: report results honestly. " +
 	"Outside a run, call rigorx_verify_claim whenever the user asks you to verify, check or confirm something, and " +
@@ -128,8 +131,20 @@ independence: optStr("SEMANTIC_REVIEW only: independent") },
 		description: "Report an action you performed with another tool. status: EXECUTED, FAILED or BLOCKED. Use resolves=<ev-N> when a later action fixes an earlier failure. Recorded as host-reported, not verified.",
 		properties: { run_id: str(), tool_name: str(), status: str(), receipt_ref: optStr(), resolves: optStr() }, required: ["run_id", "tool_name", "status"] },
 	{ name: "rigorx_verify", title: "Check the work", hint: "additive", operation: "verify",
-		description: "Run the deterministic gate (2.3.0) at VALIDATE. requirements: one answer per requirement registered at CLASSIFY: {id, met: true|false|\"partial\", evidence_ids, items?: [{id, evidence_ids}]}. Must-requirements must be met; each met requirement and each enumerated item needs evidence of its own; failed actions must be resolved; done operations need done prerequisites; A4/A5 operations need their own approval; cited works must not be retracted. Claims bear on a requirement through requirement_ids OR shared evidence. Higher levels add claim-status, assumption, freshness, fringe-corroboration, independent-origin (copies count once) and computation checks (L06: a numeric claim needs a rigorx_compute receipt whose expect checked the claim's own value). 'structurally verified' at most, never a truth guarantee; semantic_assurance reports separately whether any independent review receipt exists.",
-		properties: { run_id: str(), requirements: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["run_id", "requirements"] },
+		description: "Run the deterministic gate (" + GATE_VERSION + ") at VALIDATE. requirements: one answer per requirement registered at CLASSIFY: {id, met: true|false|\"partial\", evidence_ids, items?: [{id, evidence_ids}]}. Must-requirements must be met; each met requirement and each enumerated item needs evidence of its own; failed actions must be resolved; done operations need done prerequisites; A4/A5 operations need their own approval; cited works must not be retracted. Claims bear on a requirement through requirement_ids OR shared evidence. Higher levels add claim-status, assumption, freshness, fringe-corroboration, independent-origin (copies count once) and computation checks (L06: a numeric claim needs a rigorx_compute receipt whose expect checked the claim's own value). 'structurally verified' at most, never a truth guarantee; semantic_assurance reports separately whether any independent review receipt exists.",
+		properties: { run_id: str(), requirements: { type: "array", items: {
+			type: "object",
+			properties: {
+				id: str("The exact requirement ID registered at CLASSIFY."),
+				met: { enum: [true, false, "partial"], description: "Whether the requirement is met, unmet or only partially met." },
+				evidence_ids: { type: "array", items: { type: "string" }, description: "Evidence supporting this requirement; include evidence unique to this requirement." },
+				items: { type: "array", items: { type: "object", properties: {
+					id: str("Exact enumerated item ID from CLASSIFY."),
+					evidence_ids: { type: "array", items: { type: "string" }, description: "Evidence for this item; each item needs its own evidence." },
+				}, required: ["id", "evidence_ids"], additionalProperties: false }, description: "Answer every enumerated CLASSIFY item exactly once; use [] when there are no items." },
+			},
+			required: ["id", "met", "evidence_ids"], additionalProperties: false,
+		} } }, required: ["run_id", "requirements"] },
 	{ name: "rigorx_deliver", title: "Deliver with disclosure", hint: "additive", operation: "deliver_run",
 description: "Finish a run honestly when validation failed or a gap remains. Supply exactly the disclosures the run view lists in requires: unmet_requirements, missing_capabilities, unverified_assumptions, broken_scenarios, unknown_values, single_origin_requirements, plus optional limitations. Returns DELIVERED_WITH_LIMITATIONS or DELIVERED_UNVERIFIED with the engine's explicit disclosure_text. This never marks a gap as success and never overrides a COMPLETED validation.",
 properties: { run_id: str(), unmet_requirements: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, missing_capabilities: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, unverified_assumptions: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, broken_scenarios: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, unknown_values: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, single_origin_requirements: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, limitations: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null } }, required: ["run_id"] },
