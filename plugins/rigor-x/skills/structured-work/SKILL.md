@@ -48,8 +48,14 @@ The six levels are `L01_BASIC` through `L06_HYPER_RIGOROUS`. The engine determin
 
 ## Verification and delivery
 
-- At `VALIDATE`, call `rigorx_verify` with one result for each requirement registered at CLASSIFY. Each met requirement and each enumerated item must cite its own evidence.
-- Higher levels add checks for claim status, contradictions, assumptions, independent sources, freshness, and computation receipts.
+- Before `rigorx_verify`, call `rigorx_readiness` with the exact proposed requirement answers. It is a dry run: it writes nothing. Resolve every blocker it reports before validating.
+- At `VALIDATE`, answer every requirement registered at CLASSIFY exactly once. Each met requirement needs evidence that is not the sole evidence for another met requirement.
+- If a requirement has enumerated items, include every item exactly once and give each item its own evidence IDs; do not reuse another item's only evidence. Use `items: []` when the requirement has no enumerated items.
+- At L03+, every cited external source needs a claim status, and at least one supporting claim must link to each met requirement through `requirement_ids` or shared evidence. Resolve contradictions that bear on met requirements.
+- At L06, call `rigorx_check_source` for every cited external source. A requirement configured as `independent_origins` needs two checked independent origin groups; syndicated copies and same-origin material count once. Verified assumptions also need current source checks and independent origins. Resolve every QUERY ambiguity.
+- At L06, every numeric claim must state its value and cite a successful `rigorx_compute` receipt whose `expect` checks that exact value and unit.
+- `rigorx_readiness` blockers such as missing item evidence, source checks, independent origins, unresolved assumptions or numeric receipts are implementation gaps; do not work around them by changing the requirement or weakening the gate.
+- Gate 2.3.0 reports semantic assurance separately from structural validation. A missing independent semantic-review receipt is disclosed as an assurance limitation; it is not a reason to fabricate a review or bypass the structural gate.
 - A successful result means **structurally verified** at most. It does not establish that a source supports a claim or that a claim is true.
 - At `DELIVER`, disclose unmet requirements, missing capabilities, unverified assumptions, failed or unknown stress scenarios, and other limitations.
 - `OPTIMIZE` may loop back to validation, but the engine bounds the number of cycles and stops repeated/no-progress results.
