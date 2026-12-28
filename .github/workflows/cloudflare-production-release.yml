@@ -112,6 +112,9 @@ jobs:
     needs: deploy
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
       - name: Verify public endpoints
         env:
           BASE: https://x.aetherica.workers.dev
@@ -124,5 +127,12 @@ jobs:
           tag="$(curl -sS --max-time 30 "$BASE/version" | jq -r '.worker_version_tag')"
           echo "Deployed version tag: $tag (expected ${GITHUB_SHA:0:12})"
           test "$tag" = "${GITHUB_SHA:0:12}"
+          expected_contract="$(jq -r '.contracts.contract_version' deploy/release-manifest.json)"
+          expected_protocol="$(jq -r '.contracts.engine_protocol' deploy/release-manifest.json)"
+          expected_gate="$(jq -r '.contracts.gate' deploy/release-manifest.json)"
+          version_json="$(curl -fsS --max-time 30 "$BASE/version")"
+          jq -e --arg contract "$expected_contract" --arg protocol "$expected_protocol" --arg gate "$expected_gate" \
+            '.contract_version == $contract and .engine_protocol == $protocol and .gate == $gate' <<<"$version_json" >/dev/null
+          echo "Live contract/gate versions match release manifest: contract=$expected_contract protocol=$expected_protocol gate=$expected_gate"
           code="$(curl -sS --max-time 30 -o /tmp/mcp -w '%{http_code}' -X POST "$BASE/mcp" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}')"
           echo "Unauthenticated MCP request => $code (401 expected)"; test "$code" = "401"
