@@ -103,6 +103,13 @@ export class XrInternalClient {
         }
 
         async dispatch(ownerId: string, operation: string, args: JsonObject): Promise<JsonObject> {
-                return this.post(XR_INTERNAL_DISPATCH_PATH, { owner_id: ownerId, operation, args }, operation === "model_infer" ? 90_000 : TIMEOUT_MS);
+                try {
+                        return await this.post(XR_INTERNAL_DISPATCH_PATH, { owner_id: ownerId, operation, args }, operation === "model_infer" ? 90_000 : TIMEOUT_MS);
+                } catch (error) {
+                        if (operation === "model_infer" && error instanceof EngineError && error.code === "VECTOR_MEMORY_UNAVAILABLE") {
+                                throw new EngineError("Private XR model inference is unavailable", "MODEL_INFERENCE_UNAVAILABLE");
+                        }
+                        throw error;
+                }
         }
 }
