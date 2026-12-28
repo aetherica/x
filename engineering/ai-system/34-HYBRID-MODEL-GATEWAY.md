@@ -28,10 +28,10 @@ X authenticates the owner and remains the only control plane. XR derives the ten
 
 ## 3. Budget enforcement
 
-XR's per-owner Durable Object persists a UTC-day ledger and active reservations. Reservation and settlement are transactional.
+XR persists UTC-day ledgers in each owner's Durable Object and in a separate global budget Durable Object. Reservation and settlement are transactional within each ledger; a provider call starts only after both reservations succeed.
 
-- Workers AI: per-owner daily request ceiling (`workers_ai_daily_requests`); attempted calls count against the ceiling, including failed calls.
-- External provider: per-owner daily USD-micro budget, per-call USD-micro ceiling and configured input/output price per million tokens.
+- Workers AI: per-owner (`workers_ai_daily_requests` and `workers_ai_global_daily_requests`) and global XR (`workers_ai_global_daily_requests`) daily request ceilings; attempted calls count against the ceilings, including failed calls.
+- External provider: per-owner and global XR daily USD-micro budgets, a per-call USD-micro ceiling and configured input/output price per million tokens.
 - Before an external request, XR estimates a conservative upper bound using input characters and the configured output-token ceiling, rejects requests that exceed the per-call cap, then reserves the amount against the daily budget.
 - On success, XR settles the reservation using provider-reported usage; abandoned reservations expire after 120 seconds. Provider failure releases the reserved external amount.
 - If policy, prices, budgets, model IDs or provider credentials are absent/invalid, inference fails closed. No guessed budget, free-tier assumption or paid fallback is enabled.
