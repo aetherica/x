@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dispatch, EngineError, HostEngine } from "../src/engine.ts";
-import { handleHttp, handleMessage, TOOLS, type EngineBackend } from "../src/mcp.ts";
+import { dispatch, EngineError, GATE_VERSION, HostEngine } from "../src/engine.ts";
+import { handleHttp, handleMessage, SERVER_INSTRUCTIONS, TOOLS, type EngineBackend } from "../src/mcp.ts";
 import { DurableObjectRunStore } from "../src/store.ts";
 import { memorySql } from "./sqlite-fake.ts";
 import { localBackend } from "./backend.ts";
@@ -58,6 +58,17 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		assert.equal(t.inputSchema.type, "object");
 	}
 	assert.deepEqual(tools.find((t) => t.name === "rigorx_profile")._meta, { "openai/profile": true });
+	const verify = tools.find((t) => t.name === "rigorx_verify");
+	assert.ok(verify.description.includes(`gate (${GATE_VERSION})`), "tool description must track the canonical gate version");
+	const requirementSchema = verify.inputSchema.properties.requirements.items;
+	assert.deepEqual(requirementSchema.required, ["id", "met", "evidence_ids"]);
+	assert.equal(requirementSchema.additionalProperties, false);
+	assert.deepEqual(requirementSchema.properties.met.enum, [true, false, "partial"]);
+	const itemSchema = requirementSchema.properties.items.items;
+	assert.deepEqual(itemSchema.required, ["id", "evidence_ids"]);
+	assert.equal(itemSchema.additionalProperties, false);
+	assert.match(SERVER_INSTRUCTIONS, /rigorx_readiness/);
+	assert.match(SERVER_INSTRUCTIONS, /independent_origins/);
 });
 
 test("the canonical MCP exposes Browser tools only when its authenticated gateway is wired", async () => {
