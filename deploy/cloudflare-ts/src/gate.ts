@@ -64,14 +64,20 @@ export function parseAnswers(value: unknown, run: RunState): Answer[] {
 	return list("requirements", value, 50).map((r, i) => {
 		const o = object(`requirements[${i}]`, r);
 		if (o.met !== true && o.met !== false && o.met !== "partial") throw invalid(`requirements[${i}].met must be true, false or "partial"`);
+		const items = list(`requirements[${i}].items`, o.items, 50, false).map((it, j) => {
+			const x = object(`requirements[${i}].items[${j}]`, it);
+			return { id: ident(`requirements[${i}].items[${j}].id`, x.id), evidence_ids: evidenceIds(`requirements[${i}].items[${j}].evidence_ids`, x.evidence_ids, known, false) };
+		});
+		const seenItems = new Set<string>();
+		for (const item of items) {
+			if (seenItems.has(item.id)) throw invalid(`requirements[${i}].items: duplicate item ID ${item.id}`);
+			seenItems.add(item.id);
+		}
 		return {
 			id: ident(`requirements[${i}].id`, o.id),
 			met: o.met,
 			evidence_ids: evidenceIds(`requirements[${i}].evidence_ids`, o.evidence_ids, known, false),
-			items: list(`requirements[${i}].items`, o.items, 50, false).map((it, j) => {
-				const x = object(`requirements[${i}].items[${j}]`, it);
-				return { id: ident(`requirements[${i}].items[${j}].id`, x.id), evidence_ids: evidenceIds(`requirements[${i}].items[${j}].evidence_ids`, x.evidence_ids, known, false) };
-			}),
+			items,
 		};
 	});
 }
