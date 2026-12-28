@@ -56,7 +56,7 @@ export const SERVER_INSTRUCTIONS =
 	"STRESS_TEST, OPTIMIZE, DELIVER; the level L01-L06 decides which are mandatory, the others are skipped automatically). " +
 	"Call rigorx_start_run, then submit each current stage with rigorx_submit_stage, putting the stage's structured " +
 	"fields in data as the returned guidance says. Pre-register the acceptance requirements at CLASSIFY; they cannot " +
-	"be changed at VALIDATE. Each met requirement needs evidence not shared as the sole evidence for another met requirement; " +
+	"be changed at VALIDATE. Each met requirement must include at least one evidence ID that no other met requirement cites; " +
 	"each enumerated CLASSIFY item needs its own evidence IDs. Before rigorx_verify, call rigorx_readiness with the proposed answers and resolve every blocker. " +
 	"At L06, check every cited external source with rigorx_check_source; requirements marked independent_origins need two checked independent origin groups; " +
 	"numeric claims need rigorx_compute receipts with expect matching the claimed value. Record claims with evidence_ids and requirement_ids, and record sources with rigorx_record_evidence and actions you take with other tools with " +
