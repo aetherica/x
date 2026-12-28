@@ -33,7 +33,7 @@ The inspected failed L05/L06 runs show that the host submitted structurally inco
 
 The canonical `main` source already contains Gate 2.3.0, which separates structural validation from semantic assurance. Missing independent semantic-review receipts are now reported separately and are not a structural gate blocker. This does not weaken source checks, requirement/item evidence, claim linkage, independent-origin or numeric-computation requirements.
 
-The production `rigorx-mcp` Worker was still v103 from source commit `481b918905d55e4147dd234fad06e2c4f0247566` (Gate 2.2.0). The current `main` source was ahead of that deployed source. This source/runtime drift is a separate rollout blocker.
+The production `rigorx-mcp` Worker was still v103 from source commit `481b918905b9a6f711c2f5d30d50818ca365ce28` (Gate 2.2.0). The current `main` source was ahead of that deployed source. This source/runtime drift is a separate rollout blocker.
 
 ## 3. Code remediation committed on main
 
