@@ -49,7 +49,7 @@ The six levels are `L01_BASIC` through `L06_HYPER_RIGOROUS`. The engine determin
 ## Verification and delivery
 
 - Before `rigorx_verify`, call `rigorx_readiness` with the exact proposed requirement answers. It is a dry run: it writes nothing. Resolve every blocker it reports before validating.
-- At `VALIDATE`, answer every requirement registered at CLASSIFY exactly once. Each met requirement needs evidence that is not the sole evidence for another met requirement.
+- At `VALIDATE`, answer every requirement registered at CLASSIFY exactly once. Each met requirement must include at least one evidence ID that no other met requirement cites.
 - If a requirement has enumerated items, include every item exactly once and give each item its own evidence IDs; do not reuse another item's only evidence. Use `items: []` when the requirement has no enumerated items.
 - At L03+, every cited external source needs a claim status, and at least one supporting claim must link to each met requirement through `requirement_ids` or shared evidence. Resolve contradictions that bear on met requirements.
 - At L06, call `rigorx_check_source` for every cited external source. A requirement configured as `independent_origins` needs two checked independent origin groups; syndicated copies and same-origin material count once. Verified assumptions also need current source checks and independent origins. Resolve every QUERY ambiguity.
