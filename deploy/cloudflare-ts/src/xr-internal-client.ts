@@ -44,7 +44,7 @@ export class XrInternalClient {
                 return this.secret;
         }
 
-        private async post(path: string, payload: JsonObject): Promise<JsonObject> {
+        private async post(path: string, payload: JsonObject, timeoutMs = TIMEOUT_MS): Promise<JsonObject> {
                 const secret = this.assertConfigured();
                 const body = JSON.stringify(payload);
                 const requestId = newXrRequestId();
@@ -55,7 +55,7 @@ export class XrInternalClient {
                                 method: "POST",
                                 headers: { "content-type": "application/json", ...authHeaders },
                                 body,
-                                signal: AbortSignal.timeout(TIMEOUT_MS),
+                                signal: AbortSignal.timeout(timeoutMs),
                         });
                 } catch {
                         throw new EngineError("Private XR runtime is unavailable", "VECTOR_MEMORY_UNAVAILABLE");
@@ -103,6 +103,6 @@ export class XrInternalClient {
         }
 
         async dispatch(ownerId: string, operation: string, args: JsonObject): Promise<JsonObject> {
-                return this.post(XR_INTERNAL_DISPATCH_PATH, { owner_id: ownerId, operation, args });
+                return this.post(XR_INTERNAL_DISPATCH_PATH, { owner_id: ownerId, operation, args }, operation === "model_infer" ? 90_000 : TIMEOUT_MS);
         }
 }
