@@ -19,6 +19,7 @@ export interface XrCapabilities {
         capabilities: string[];
         semantic_review: boolean;
         vector_memory: boolean;
+        model_inference: boolean;
 }
 
 export interface XrClientOptions {
@@ -97,6 +98,7 @@ export class XrInternalClient {
                         capabilities,
                         semantic_review: result.semantic_review === true,
                         vector_memory: result.vector_memory === true || capabilities.includes("vector_memory"),
+                        model_inference: result.model_inference === true || capabilities.includes("model_inference"),
                 };
         }
 
