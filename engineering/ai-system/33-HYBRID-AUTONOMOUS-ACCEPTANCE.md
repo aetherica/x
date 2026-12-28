@@ -3,7 +3,7 @@
 **Owner decision:** C — Hybrid autonomous architecture, approved 2026-12-29.  
 **Canonical repository:** `aetherica/x`, branch `main`.  
 **Engineering rule:** direct-main changes only; no branch, PR, fork or production deployment without the corresponding explicit release gate.  
-**Status:** validation-contract remediation committed; CI and live rollout acceptance in progress. The private XR model-execution adapter is not implemented.
+**Status:** validation-contract remediation and the first private hybrid model-gateway implementation are committed on X and XR main; CI and live rollout acceptance are pending. Provider policy, pricing, model identifiers and inference deployment are not configured or enabled.
 
 ## 1. Architecture contract
 
@@ -64,7 +64,7 @@ A successful CI run does not imply production deployment or live OAuth acceptanc
 
 ## 5. Hybrid runtime implementation gates
 
-The private XR model-execution adapter and Model Gateway remain future implementation work. Before writing provider-specific code, the owner must decide the enabled provider(s), routing priority, fallback policy, privacy boundary, inference budget and cost ceiling. This architecture decision alone does not authorize a paid provider, new credentials or an inference deployment.
+The private XR model gateway now has Workers AI and external OpenAI-compatible adapter code, policy-driven route ordering, bounded fallback, per-owner Durable Object budget reservations and an X MCP tool that is advertised only when X is enabled and XR reports the capability. The owner selected both provider families; provider priority, model identifiers, provider prices, fallback failure list and numeric budget ceilings remain unset. Therefore the XR policy is fail-closed by default, the X feature flag is false, and no paid inference, new provider credential or production deployment has been authorized.
 
 Once configured, acceptance requires:
 
@@ -88,7 +88,7 @@ Once configured, acceptance requires:
 6. Record each source and action; run `rigorx_check_source` for every cited external source; link claim statuses and requirement IDs; resolve ambiguities and assumptions; compute-check every numeric L06 claim.
 7. Call `rigorx_readiness` with the exact proposed answers. Resolve every blocker before calling `rigorx_verify`.
 8. Pass the deterministic gate, complete required stress/optimization stages and deliver the truthful terminal status.
-9. For hybrid acceptance, repeat with the optional XR model lane enabled and prove provider routing, fallback, budgets, approvals, owner isolation and no duplicate side effects.
+9. For hybrid acceptance, configure the owner-approved XR policy and external secret, then repeat with the optional XR model lane enabled and prove both route orders, fallback boundaries, budget enforcement, approvals, owner isolation and no duplicate side effects.
 10. Re-run L06 acceptance against the deployed versions and retain the source SHA, Worker versions, workflow run IDs and redacted receipts.
 
 ## 7. Acceptance states
