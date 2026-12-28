@@ -39,7 +39,7 @@ test("tools/list is the user-facing surface: complete, ordered, annotated, plain
 		assert.doesNotMatch(t.title, /RIGOR-X|run|stage|gate|ledger|host|evidence|memory/i, t.name); // plain words in the user-facing title
 		assert.doesNotMatch(t.description, /humou?r/i, t.name);
 	}
-	assert.deepEqual(tools.map((t) => t.name), TOOLS.filter((t) => !t.operation?.startsWith("vector_memory_")).map((t) => t.name));
+	assert.deepEqual(tools.map((t) => t.name), TOOLS.filter((t) => !t.operation?.startsWith("vector_memory_") && t.operation !== "model_infer").map((t) => t.name));
 	assert.equal(tools.some((t) => t.name.startsWith("rigorx_vector_memory_")), false);
 	const readOnly = new Set(["rigorx_route", "rigorx_resolve_commands", "rigorx_get_run", "rigorx_list_runs", "rigorx_verify_claim", "rigorx_assess_sources", "rigorx_memory_recall", "rigorx_vector_memory_search", "rigorx_profile", "rigorx_readiness", "rigorx_contract"]);
 	const destructive = new Set(["rigorx_cancel_run"]);
