@@ -33,7 +33,7 @@ XR persists UTC-day ledgers in each owner's Durable Object and in a separate glo
 - Workers AI: per-owner (`workers_ai_daily_requests` and `workers_ai_global_daily_requests`) and global XR (`workers_ai_global_daily_requests`) daily request ceilings; attempted calls count against the ceilings, including failed calls.
 - External provider: per-owner and global XR daily USD-micro budgets, a per-call USD-micro ceiling and configured input/output price per million tokens.
 - Before an external request, XR estimates a conservative upper bound using UTF-8 input bytes, per-message overhead and the configured output-token ceiling; it rejects requests whose estimate exceeds the per-call cap, then reserves the full per-call ceiling against both daily ledgers. On success, unused reservation is released during settlement.
-- On success, XR settles the reservation using provider-reported usage; abandoned reservations expire after 120 seconds. Provider failure releases the reserved external amount.
+- On success, XR settles the reservation using provider-reported usage; abandoned reservations expire after 120 seconds. Failures after dispatch that may have incurred provider charges consume the full reserved per-call ceiling; pre-dispatch configuration/authentication failures release it.
 - If policy, prices, budgets, model IDs or provider credentials are absent/invalid, inference fails closed. No guessed budget, free-tier assumption or paid fallback is enabled.
 
 USD micro-units: 1 USD = 1,000,000 micros. Provider price values are owner-supplied and must match the selected provider's current billing terms.
