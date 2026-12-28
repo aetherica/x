@@ -12,7 +12,7 @@ import {
 const SECRET = "0123456789abcdef0123456789abcdef";
 const NOW = 1_760_000_000;
 
-function fakeXr(options: { contractVersion?: string; tamper?: boolean } = {}) {
+function fakeXr(options: { contractVersion?: string; tamper?: boolean; errorCode?: string } = {}) {
         const seen: { requestId: string; path: string; body: string }[] = [];
         const replay = new XrReplayCache();
         const service = {
@@ -24,9 +24,9 @@ function fakeXr(options: { contractVersion?: string; tamper?: boolean } = {}) {
                         if (!verified.ok) return new Response(JSON.stringify({ ok: false, error: verified.code }), { status: 401 });
                         seen.push({ requestId: verified.requestId, path, body });
                         const result = path.endsWith(XR_INTERNAL_CAPABILITIES_PATH)
-                                ? { protocol: "xr-internal-v1", contract_version: options.contractVersion ?? "2.1.0", capabilities: ["vector_memory", "semantic_review"], semantic_review: true, vector_memory: true }
+                                ? { protocol: "xr-internal-v1", contract_version: options.contractVersion ?? "2.1.0", capabilities: ["vector_memory", "semantic_review", ...(options.errorCode ? ["model_inference"] : [])], semantic_review: true, vector_memory: true, model_inference: true }
                                 : { echo: JSON.parse(body).operation };
-                        const raw = JSON.stringify({ ok: true, result });
+                        const raw = JSON.stringify(options.errorCode && path.endsWith(XR_INTERNAL_DISPATCH_PATH) ? { ok: false, error: options.errorCode } : { ok: true, result });
                         const responseHeaders = await signXrInternalResponse(SECRET, raw, options.tamper ? "req-tampered0000000000" : verified.requestId, { nowSeconds: NOW });
                         return new Response(raw, { status: 200, headers: responseHeaders });
                 },
@@ -76,4 +76,13 @@ test("the XR verifier refuses a replayed request ID", async () => {
         // Repeating the exact same bytes would reuse the JTI; the production client always makes a new one.
         // This asserts the guard itself: the fake verifier would answer REPLAYED to a duplicate.
         assert.equal(XR_INTERNAL_RESPONSE_CALLER, "rigorx-xr");
+});
+
+test("authenticated private XR error envelopes preserve model budget codes", async () => {
+        const { service } = fakeXr({ errorCode: "MODEL_BUDGET_EXHAUSTED" });
+        const xr = client(service);
+        await assert.rejects(
+                () => xr.dispatch("google:123", "model_infer", { task: "bounded inference" }),
+                (error: unknown) => error instanceof Error && "code" in error && (error as { code?: string }).code === "MODEL_BUDGET_EXHAUSTED",
+        );
 });
