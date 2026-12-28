@@ -36,7 +36,7 @@ XR persists UTC-day ledgers in each owner's Durable Object and in a separate glo
 - On success, XR settles the reservation using provider-reported usage; abandoned reservations remain reserved for 24 hours so a crash cannot immediately release potentially billable spend. Failures after dispatch that may have incurred provider charges consume the full reserved per-call ceiling; pre-dispatch configuration/authentication failures release it.
 - If policy, prices, budgets, model IDs or provider credentials are absent/invalid, inference fails closed. No guessed budget, free-tier assumption or paid fallback is enabled.
 
-USD micro-units: 1 USD = 1,000,000 micros. Provider price values are owner-supplied and must match the selected provider's current billing terms.
+USD micro-units: 1 USD = 1,000,000 micros. Provider price values are owner-supplied in USD micros per million tokens and must match the selected provider's current billing terms.
 
 ## 4. Policy configuration
 
