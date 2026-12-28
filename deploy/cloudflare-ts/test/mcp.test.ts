@@ -182,3 +182,24 @@ test("deleting a topic is the user's job on the account page, not a tool action"
 	assert.equal((r!.result as any).isError, true);
 	assert.match((r!.result as any).content[0].text, /^USER_ACTION_REQUIRED: .*https:\/\/example\.test\/account$/);
 });
+
+test("private hybrid model inference is advertised only when the XR adapter is configured and uses the authenticated owner", async () => {
+  const calls: Array<{ owner: string; args: Record<string, unknown> }> = [];
+  const b: EngineBackend = {
+    ...localBackend(),
+    modelInferenceCall: async (owner, args) => {
+      calls.push({ owner, args });
+      return { provider: "workers_ai", model: "test-model", output: "untrusted proposal", fallback_used: false };
+    },
+  };
+  const listed = await handleMessage({ jsonrpc: "2.0", id: 340, method: "tools/list" }, b, "owner-x");
+  const tool = ((listed!.result as any).tools as any[]).find((x) => x.name === "rigorx_model_execute");
+  assert.ok(tool);
+  assert.equal(tool.strict, true);
+  assert.equal(tool.inputSchema.additionalProperties, false);
+  const result = await handleMessage(call(341, "rigorx_model_execute", { task: "classify this request" }), b, "owner-x");
+  assert.equal((result!.result as any).structuredContent.provider, "workers_ai");
+  assert.deepEqual(calls, [{ owner: "owner-x", args: { task: "classify this request" } }]);
+  const unavailable = await handleMessage({ jsonrpc: "2.0", id: 342, method: "tools/list" }, localBackend(), "owner-x");
+  assert.ok(!((unavailable!.result as any).tools as any[]).some((x) => x.name === "rigorx_model_execute"));
+});
