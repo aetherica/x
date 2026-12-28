@@ -253,6 +253,22 @@ test("Test A (brief §11): nine named competitors, one without its own evidence,
 	assert.equal(passed.current_stage, "DELIVER");
 });
 
+test("duplicate requirement-item answers are rejected before the gate can collapse them into a Map", () => {
+	const h = harness();
+	const r = toValidate(h, "L02_STANDARD", [req("R1", { text: "Both listed items need independent evidence", items: ["Alpha", "Beta"] })], { evidence: 3 });
+	const duplicate = r.verify([{
+		id: "R1", met: true, evidence_ids: [],
+		items: [
+			{ id: "R1.1", evidence_ids: [r.ev[0]!] },
+			{ id: "R1.1", evidence_ids: [r.ev[1]!] },
+			{ id: "R1.2", evidence_ids: [r.ev[2]!] },
+		],
+	}]) as any;
+	assert.equal(duplicate.ok, false);
+	assert.equal(duplicate.code, "INVALID_REQUEST");
+	assert.match(duplicate.message, /duplicate item ID R1\.1/);
+});
+
 test("coverage: every requirement answered once, must-requirements met, should-requirements disclosed", () => {
 	const h = harness();
 	const r = toValidate(h, "L02_STANDARD", [req("R1"), req("R2", { importance: "should" })]);
