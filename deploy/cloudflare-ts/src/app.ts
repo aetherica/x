@@ -53,6 +53,9 @@ export interface Platform<Env extends AppEnv> {
 	vectorMemoryAvailable?: (env: Env) => boolean;
 	/** Tenant-scoped XR persistent memory; identity is always derived from the authenticated owner. */
 	vectorMemoryCall?: (env: Env, ownerId: string, operation: string, args: JsonObject) => Promise<JsonObject>;
+	/** Private XR hybrid model inference; outputs are untrusted proposals and never execute actions. */
+	modelInferenceEnabled?: (env: Env) => boolean;
+	modelInferenceCall?: (env: Env, ownerId: string, args: JsonObject) => Promise<JsonObject>;
 	/** DL04: fetch through a Tor SOCKS5h egress, where the deployment has one (Node runtime). */
 	overlayFetcher?: typeof fetch;
 }
@@ -107,6 +110,15 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			if (!response.ok) throw new EngineError(response.message, response.code);
 			return response.result;
 		}
+		async function modelInference(ownerId: string, args: JsonObject): Promise<JsonObject> {
+			const key = await sha256Hex(ownerId);
+			if (isSuspended(env, key)) throw new EngineError("This account is suspended; contact the operator of this server", "ACCOUNT_SUSPENDED");
+			if (!platform.modelInferenceCall) throw new EngineError("Private XR model inference is not configured", "MODEL_INFERENCE_UNAVAILABLE");
+			const t0 = Date.now();
+			const result = await platform.modelInferenceCall(env, ownerId, args);
+			console.log(JSON.stringify({ evt: "xr_model_inference", rid, owner: key.slice(0, 12), provider: result.provider, model: result.model, fallback_used: result.fallback_used, input_tokens: result.usage && (result.usage as JsonObject).input_tokens, output_tokens: result.usage && (result.usage as JsonObject).output_tokens, cost_usd_micros: result.estimated_cost_usd_micros, ms: Date.now() - t0, version: tag(env) }));
+			return result;
+		}
 		async function vectorMemory(ownerId: string, operation: string, args: JsonObject): Promise<JsonObject> {
 			const key = await sha256Hex(ownerId);
 			if (isSuspended(env, key)) throw new EngineError("This account is suspended; contact the operator of this server", "ACCOUNT_SUSPENDED");
@@ -123,6 +135,7 @@ export function createApp<Env extends AppEnv>(platform: Platform<Env>) {
 			compute: (args) => localEngine.computeOp(null, args),
 			run,
 			...(platform.vectorMemoryCall && (platform.vectorMemoryAvailable?.(env) ?? env.XR_VECTOR_MEMORY_ENABLED === "true") ? { vectorMemoryCall: vectorMemory } : {}),
+			...(platform.modelInferenceCall && (platform.modelInferenceEnabled?.(env) ?? false) ? { modelInferenceCall: modelInference } : {}),
 			checkSource: (ownerId, args) => runSourceCheck((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry, ...(platform.overlayFetcher ? { overlay: platform.overlayFetcher } : {}) }),
 			// Public web only: no Tor overlay for claim checks offered to everyone.
 			verifyClaim: (ownerId, args) => runVerifyClaim((operation, a) => run(ownerId, operation, a), args, platform.fetcher, { registry }),
