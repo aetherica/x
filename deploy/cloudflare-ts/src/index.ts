@@ -43,6 +43,7 @@ export interface Env extends AppEnv, LimitVars {
 	XR_INTERNAL?: Fetcher;
 	/** Shared X<->XR HMAC key for the private dispatch contract; provisioned out of band, never in Git. */
 	XR_INTERNAL_DISPATCH_SECRET?: string;
+	XR_MODEL_INFERENCE_ENABLED?: string;
 	[key: string]: unknown;
 }
 
@@ -97,6 +98,24 @@ const app = createApp<Env>({
 	fetcher: (input, init) => fetch(input, init),
 	browserGatewayEnabled: (env) => typeof env.BROWSER_GATEWAY_SECRET === "string" && new TextEncoder().encode(env.BROWSER_GATEWAY_SECRET).byteLength >= 32,
 	browserCall: async (env, ownerId, tool, args) => await callBrowserGateway(env.BROWSER_GATEWAY_SECRET ?? "", ownerId, tool, args as Record<string, unknown>) as unknown as JsonObject,
+	modelInferenceEnabled: (env) => env.XR_MODEL_INFERENCE_ENABLED === "true" && Boolean(env.XR_INTERNAL) && isXrInternalDispatchSecretConfigured(env.XR_INTERNAL_DISPATCH_SECRET),
+	modelInferenceCall: async (env, ownerId, args) => {
+		if (env.XR_MODEL_INFERENCE_ENABLED !== "true" || !env.XR_INTERNAL || !isXrInternalDispatchSecretConfigured(env.XR_INTERNAL_DISPATCH_SECRET)) throw new EngineError("Private XR model inference is not enabled", "MODEL_INFERENCE_UNAVAILABLE");
+		const service = env.XR_INTERNAL;
+		const existing = xrClients.get(service);
+		const client = existing?.client ?? new XrInternalClient(service, env.XR_INTERNAL_DISPATCH_SECRET);
+		const capabilities = existing?.capabilities ?? client.capabilities();
+		xrClients.set(service, { client, capabilities });
+		try {
+			const caps = await capabilities;
+			if (!caps.model_inference) throw new EngineError("Private XR runtime does not offer model inference", "MODEL_INFERENCE_UNAVAILABLE");
+			return await client.dispatch(ownerId, "model_infer", args);
+		} catch (e) {
+			xrClients.delete(service);
+			if (e instanceof EngineError) throw e;
+			throw new EngineError("Private XR model inference is unavailable", "MODEL_INFERENCE_UNAVAILABLE");
+		}
+	},
 	vectorMemoryAvailable: (env) =>
 		env.XR_VECTOR_MEMORY_ENABLED === "true" &&
 		Boolean(env.XR_INTERNAL) &&
