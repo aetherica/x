@@ -14,17 +14,21 @@
 | Hosting | **Cloudflare** |
 | User sign-in | **Google account** |
 
-## 2. Inversion of control
+## 2. Owner-selected architecture: C — Hybrid autonomous system (2026-12-29)
 
-The existing `AgentRuntime` calls a model itself (`OpenAICompatibleBackend`). In plugin mode the direction is reversed:
+The owner selected a hybrid architecture. It has two model-execution lanes with one canonical control plane:
 
-- The **host model is the driver.** It decides when to call RIGOR-X tools.
-- **RIGOR-X is the control-plane engine.** It enforces stage order, re-entry budgets and the verification gate, keeps the evidence/receipt ledger, and tells the host what the current stage requires.
-- RIGOR-X **never calls the host model.** MCP Sampling is deprecated in protocol revision `2026-07-28`, and the engine must not depend on it.
+1. **Host lane (primary):** ChatGPT, Claude or another MCP-capable host supplies the primary model reasoning and calls the public X MCP tools. The host remains the driver for normal plugin use.
+2. **Private runtime lane (optional):** X may delegate a task-specific model operation to a private XR runtime through the existing X → XR service binding, when that capability is implemented, enabled by policy and within the owner's configured budget. XR must never become a public MCP/OAuth front door.
+3. **One execution authority:** X owns run state, tool capability contracts, authorization, approvals, action receipts, evidence provenance, validation and delivery. A model response from either lane is an untrusted proposal; it cannot directly perform a side effect or bypass X's tool and approval gates.
+4. **Policy-controlled routing:** the future Model Gateway may select the host lane or an explicitly enabled private provider using task class, capability, privacy, latency, availability and cost policy. Fallback is allowed only to configured providers and must be recorded. Do not invent a provider order, model selection, budget or credential.
+5. **No host-model callback:** X must not call back into the host model. MCP Sampling is deprecated in protocol revision `2026-07-28`; the private XR lane is distinct from host execution.
 
-The standalone CLI (`rigorx-agent`) and `AgentRuntime` stay as a separate mode for self-hosted use with an OpenAI-compatible endpoint.
+**Security and deployment boundaries:** X remains the sole public MCP/OAuth authority at `https://x.aetherica.workers.dev/mcp`; XR remains private behind X's service binding; no public `xr/*` route, second XR OAuth surface, or duplicate provider credentials. Provider secrets, if later approved, belong only in the private runtime and must never be exposed to X's public Worker or committed to source. Every model/tool result is treated as untrusted data; raw hidden chain-of-thought is not persisted.
 
-Reused unchanged: `pipeline.PipelineRun` (state machine), `contracts.StageArtifact`, `adaptive_router`, `domain_router`, `slash_commands`, `reasoning_guard`, `registry`. New: a transport-independent engine layer, a storage interface, the MCP adapter and the Cloudflare deployment.
+**Implementation status:** the host lane and deterministic TypeScript control plane are implemented. A private XR model-execution adapter and policy-controlled Model Gateway are **not yet implemented or accepted**. The current standalone Python `AgentRuntime` / `rigorx-agent` remains a separate self-hosted protocol-1 mode under ADR-012; it is not the canonical protocol-2 Worker runtime. Provider selection, routing priority, fallback policy and cost ceilings remain owner decisions; no provider credentials or paid inference path are enabled by this architecture decision alone.
+
+Reused unchanged in the canonical engine: `adaptive_router`, `domain_router`, `slash_commands`, `reasoning_guard` and `registry`. The TypeScript protocol-2 engine, storage interface, MCP adapter and Cloudflare deployment remain authoritative.
 
 ## 3. Guarantees and non-guarantees
 
