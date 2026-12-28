@@ -61,7 +61,6 @@ export class XrInternalClient {
                         throw new EngineError("Private XR runtime is unavailable", "VECTOR_MEMORY_UNAVAILABLE");
                 }
                 const raw = await response.text();
-                if (!response.ok) throw new EngineError("Private XR runtime request failed", "VECTOR_MEMORY_UNAVAILABLE");
                 // The response is authenticated too: same protocol, the XR caller identity, the echoed
                 // request ID and a signature over its own body hash.
                 const verified = await verifyXrInternalDispatch(secret, response.headers, raw, {
@@ -73,9 +72,12 @@ export class XrInternalClient {
                 try { parsed = JSON.parse(raw); } catch { throw new EngineError("Private XR runtime returned invalid JSON", "VECTOR_MEMORY_UNAVAILABLE"); }
                 if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
                 const envelope = parsed as { ok?: unknown; result?: unknown; error?: unknown };
-                if (envelope.ok !== true || !envelope.result || typeof envelope.result !== "object" || Array.isArray(envelope.result)) {
+                if (envelope.ok !== true) {
                         const code = typeof envelope.error === "string" ? envelope.error : "VECTOR_MEMORY_UNAVAILABLE";
                         throw new EngineError("Private XR runtime request failed", code);
+                }
+                if (!response.ok || !envelope.result || typeof envelope.result !== "object" || Array.isArray(envelope.result)) {
+                        throw new EngineError("Private XR runtime returned an invalid response", "VECTOR_MEMORY_UNAVAILABLE");
                 }
                 return envelope.result as JsonObject;
         }
