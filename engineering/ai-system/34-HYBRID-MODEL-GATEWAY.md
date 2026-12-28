@@ -47,7 +47,7 @@ XR deployment materialization accepts these environment inputs:
 - `XR_MODEL_WORKERS_AI_NAME`.
 - `XR_MODEL_EXTERNAL_API_KEY`: provision separately as a Worker secret; never passed to the materializer.
 
-An enabled policy must include both providers, an explicit route order, fallback failure list, input/output ceilings, Workers AI daily request ceiling, external daily/per-call cost ceilings and external input/output price rates. The materializer and runtime reject incomplete configuration. X separately requires `XR_MODEL_INFERENCE_ENABLED=true` before it advertises the MCP tool. It is currently committed as `false`.
+An enabled policy must include both providers, an explicit route order, fallback failure list, input/output ceilings, Workers AI daily request ceiling, external daily/per-call cost ceilings and external input/output price rates. The materializer and runtime reject incomplete configuration. X separately requires `XR_MODEL_INFERENCE_ENABLED=true` before it advertises the MCP tool. The flag gates discovery; on invocation, X also requires the signed XR capability handshake to report `model_inference=true`. The flag is currently committed as `false`.
 
 No model IDs, external vendor, provider order, prices, budget caps or fallback conditions have been selected by the owner yet. Until those values are supplied and deployed through the controlled release, the tool remains unavailable.
 
