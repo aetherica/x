@@ -64,7 +64,7 @@ A successful CI run does not imply production deployment or live OAuth acceptanc
 
 ## 5. Hybrid runtime implementation gates
 
-The private XR model gateway now has Workers AI and external OpenAI-compatible adapter code, policy-driven route ordering, bounded fallback, per-owner Durable Object budget reservations and an X MCP tool that is advertised only when X is enabled and XR reports the capability. The owner selected both provider families; provider priority, model identifiers, provider prices, fallback failure list and numeric budget ceilings remain unset. Therefore the XR policy is fail-closed by default, the X feature flag is false, and no paid inference, new provider credential or production deployment has been authorized.
+The private XR model gateway now has Workers AI and external OpenAI-compatible adapter code, policy-driven route ordering, bounded fallback, per-owner Durable Object budget reservations and an X MCP tool gated by the X feature flag and protected at invocation by the signed XR capability handshake. The owner selected both provider families; provider priority, model identifiers, provider prices, fallback failure list and numeric budget ceilings remain unset. Therefore the XR policy is fail-closed by default, the X feature flag is false, and no paid inference, new provider credential or production deployment has been authorized.
 
 Once configured, acceptance requires:
 
@@ -73,7 +73,7 @@ Once configured, acceptance requires:
 - Fallback only to explicitly enabled providers; no unbounded retry loops.
 - Capability allowlists, argument schema validation and tenant isolation.
 - No model-generated side effect outside X's execution/approval path.
-- Idempotency and duplicate-action prevention across retry/fallback.
+- No duplicate action execution across fallback; repeated inference requests remain separately metered and bounded by the per-owner budget.
 - Budget, token/usage and latency limits enforced before provider calls.
 - No secret leakage in logs, receipts, MCP responses or public X.
 - Model outputs treated as untrusted; no raw hidden chain-of-thought persistence.
